@@ -5,6 +5,10 @@ set -euo pipefail
 
 API_BASE="${API_BASE:-http://127.0.0.1}"
 DURATION="${DURATION:-30s}"
+# 可选：登录后取得的 access token（目录接口需要登录；未设置时以匿名请求压测，返回 401）
+DTP_TOKEN="${DTP_TOKEN:-}"
+AUTH_ARGS=()
+[[ -n "$DTP_TOKEN" ]] && AUTH_ARGS=(-H "Authorization: Bearer $DTP_TOKEN")
 THREADS="${THREADS:-50}"
 CONNECTIONS="${CONNECTIONS:-50}"
 OUT_DIR="${OUT_DIR:-/tmp}"
@@ -20,7 +24,7 @@ OUT_FILE="$OUT_DIR/load-test-$(date +%Y%m%d-%H%M%S).log"
   echo "-- N-04 页面首屏/读接口（/api/v1/scenarios /api/v1/tasks /api/v1/cases）--"
   for path in /api/v1/scenarios /api/v1/tasks /api/v1/cases /api/v1/info; do
     echo "### GET $path"
-    wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" --latency "$API_BASE$path"
+    wrk -t"$THREADS" -c"$CONNECTIONS" -d"$DURATION" --latency "${AUTH_ARGS[@]}" "$API_BASE$path"
   done
   echo "-- N-01/N-02/N-03/N-05/N-06/N-07 需登录账号后在真实沙箱环境验证，记录人工观测值到本文件 --"
   cat <<'CHECKLIST'

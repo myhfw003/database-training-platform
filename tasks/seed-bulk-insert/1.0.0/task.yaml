@@ -44,4 +44,5 @@ checkpoints:
       role: primary
       query: "SELECT COUNT(*) FROM orders WHERE amount <= 0"
       expect:
-        operator: empty
+        operator: equals
+        value: 0

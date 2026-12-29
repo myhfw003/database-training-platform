@@ -38,7 +38,11 @@ docker build -f images/Dockerfile.nginx -t "dtp-nginx:${DTP_TAG}" --build-arg "N
 
 echo "[pack] 拉取依赖镜像"
 for img in "${DEP_IMAGES[@]}"; do
-  docker pull "$img"
+  if [[ "${FORCE_PULL:-0}" == "1" ]] || ! docker image inspect "$img" >/dev/null 2>&1; then
+    docker pull "$img"
+  else
+    echo "[pack] 本地已存在镜像，跳过拉取：$img（FORCE_PULL=1 可强制拉取）"
+  fi
 done
 
 ALL_IMAGES=("${PLATFORM_IMAGES[@]}" "${DEP_IMAGES[@]}")

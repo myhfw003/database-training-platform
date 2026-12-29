@@ -1,13 +1,13 @@
-DELIMITER //
-CREATE PROCEDURE fill_orders(IN n INT)
-BEGIN
-  DECLARE i INT DEFAULT 1;
-  DECLARE s VARCHAR(20);
-  WHILE i <= n DO
-    SET s = ELT(1 + (i MOD 3), 'pending', 'paid', 'cancelled');
-    INSERT INTO orders VALUES (i, CONCAT('CUST-', LPAD(i, 5, '0')), s, ROUND(10 + RAND() * 490, 2), NOW());
-    SET i = i + 1;
-  END WHILE;
-END//
-DELIMITER ;
-CALL fill_orders(1000);
+-- MySQL 8 递归 CTE 一次性写入 1000 行（无需存储过程与 DELIMITER）
+INSERT INTO orders (id, customer_name, status, amount, created_at)
+WITH RECURSIVE seq(n) AS (
+  SELECT 1
+  UNION ALL
+  SELECT n + 1 FROM seq WHERE n < 1000
+)
+SELECT n,
+       CONCAT('CUST-', LPAD(n, 5, '0')),
+       ELT(1 + (n % 3), 'pending', 'paid', 'cancelled'),
+       ROUND(10 + (n % 490), 2),
+       TIMESTAMPADD(MINUTE, n, '2026-01-01 00:00:00')
+FROM seq;
