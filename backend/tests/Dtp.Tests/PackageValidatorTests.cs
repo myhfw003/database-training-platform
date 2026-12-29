@@ -175,6 +175,20 @@ public class PackageValidatorTests
     }
 
     [Fact]
+    public void Injection_at_must_be_prep()
+    {
+        var block = "injections:\n  - faultId: BIZ-DELETE-NO-WHERE\n    at: post\n    role: primary\n";
+        var yaml = TaskYaml.Replace("checkpoints:", block + "checkpoints:");
+        var result = PackageValidator.Validate(BuildZip(yaml: yaml), Whitelist());
+        Assert.False(result.Ok);
+        Assert.Contains(result.Errors, e => e.Contains("at 只支持 prep"));
+
+        var okYaml = TaskYaml.Replace("checkpoints:", block.Replace("at: post", "at: prep") + "checkpoints:");
+        var ok = PackageValidator.Validate(BuildZip(yaml: okYaml), Whitelist());
+        Assert.True(ok.Ok);
+    }
+
+    [Fact]
     public void Yaml_numbers_booleans_and_lists_convert()
     {
         var node = PackageValidator.YamlToJson("a: 1\nb: true\nc: [x, y]\nd: 1.5\n")!;

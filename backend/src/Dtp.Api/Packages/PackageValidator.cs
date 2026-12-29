@@ -322,6 +322,8 @@ public static partial class PackageValidator
             {
                 var faultId = StrOf(inj["faultId"]);
                 if (string.IsNullOrWhiteSpace(faultId)) errors.Add("injections 条目缺少 faultId");
+                var at = StrOf(inj["at"]);
+                if (at is not null && at != "prep") errors.Add($"injections 的 at 只支持 prep（当前：{at}）");
                 var file = StrOf(inj["file"]);
                 if (!string.IsNullOrWhiteSpace(file) && !packageFiles.ContainsKey(file)) errors.Add($"injections 引用的文件不存在：{file}");
             }

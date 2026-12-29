@@ -14,7 +14,8 @@
 | M3 | 实验包、参数化、校验器、实时完成度 | 完成（代码级）：参数派生/渲染、完成度与提示折减、实时判定与九种校验器、周期判定、进度推送；实验包上传+静态检查、试运行、发布；数据生成器与真值写入；沙箱 init/seed 初始化。对象存储（SeaweedFS S3）暂以 /data/dtp 共享目录替代，未联调 |
 | M6（后端） | ER 模型版本持久化（乐观锁、20 版保留、终态冻结）、正向 DDL（MySQL/PG）、反向导入（information_schema）、erModelAssert 判定 | 后端完成（代码级）；画布前端待做 |
 | M7（用户端部分） | 正式前端：登录/注册、场景广场+故障案例、实验详情、工作区（任务说明/完成度/提示/立即检查、SQL 工作台、简易终端、文件、ER 建模、拓扑）、我的记录；SignalR 订阅 + 轮询兜底 | 完成（构建通过，未与后端联调） |
-| M4–M5、M7 管理端/发布端、M8 | 故障注入、复制/迁移拓扑、管理端与发布页、数据生成器、任务包上传/试运行/发布、内置任务包 | 待开始 |
+| M4（故障注入） | 故障注入执行器（BIZ sql、OPS container/control）、`files/injections` 解包与注入脚本、40 个故障目录类型种子、注入时机校验 | 完成（代码级，未在 Docker 环境实测）：BIZ 全部、OPS-DISK-FULL / SERVICE-STOPPED / BACKUP-FILE-TRUNCATED / LOCK-CONTENTION / DEADLOCK / CONNECTION-EXHAUSTED / SLOW-QUERY / CONFIG-OVERRIDE / BINLOG-DISABLED；OPS-DATA-DIR-CORRUPT 与 MIG/REP 执行器待 M5 |
+| M5、M7 管理端/发布端、M8 | 复制/迁移拓扑、管理端与发布页、内置任务包真实内容 | 待开始 |
 
 ## 目录结构
 

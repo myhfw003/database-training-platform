@@ -5,6 +5,7 @@ using Dtp.Shared.Internal;
 using Dtp.Worker.Executor;
 using Dtp.Worker.Orchestration;
 using Dtp.Worker.Orchestration.Evaluation;
+using Dtp.Worker.Orchestration.Faults;
 using Dtp.Worker.Sql;
 using Dtp.Worker.Terminal;
 using Npgsql;
@@ -78,6 +79,7 @@ builder.Services.AddHttpClient<InternalProgressClient>(http =>
     http.Timeout = TimeSpan.FromSeconds(10);
 });
 builder.Services.AddSingleton<Evaluator>();
+builder.Services.AddSingleton<FaultInjector>();
 builder.Services.AddSingleton<PackageProvisioner>();
 builder.Services.AddSingleton<AttemptOrchestrator>();
 builder.Services.AddHostedService<PeriodicEvaluator>();

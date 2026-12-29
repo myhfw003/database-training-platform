@@ -53,6 +53,17 @@ public sealed class WorkerStore
         return (string?)await cmd.ExecuteScalarAsync(ct);
     }
 
+    public async Task<(string? Executor, string? Category, bool RequiresFile)> GetFaultAsync(string faultId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("SELECT executor, category, requires_file FROM fault_catalog WHERE fault_id = @f", conn);
+        cmd.Parameters.AddWithValue("f", faultId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return (null, null, false);
+        return (r.GetString(0), r.GetString(1), r.GetBoolean(2));
+    }
+
     public async Task<bool> IsOperationalAsync(long attemptId, CancellationToken ct)
     {
         var status = await GetAttemptStatusAsync(attemptId, ct);

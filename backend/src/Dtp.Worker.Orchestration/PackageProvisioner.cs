@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dtp.Shared.Tasks;
 using Dtp.Worker.Executor;
+using Dtp.Worker.Orchestration.Faults;
 using Dtp.Worker.Orchestration.Generation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -17,6 +18,7 @@ public sealed class PackageProvisioner(
     WorkerStore store,
     SandboxDbClient db,
     SandboxRegistry registry,
+    FaultInjector faultInjector,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<PackageProvisioner> logger)
 {
@@ -43,10 +45,12 @@ public sealed class PackageProvisioner(
             await RunInitAsync(info, manifest, parameters, ct);
             await RunSeedAsync(info, manifest, parameters, packageRoot, ct);
         }
-        else if (HasAny(manifest, "init") || HasAny(manifest, "seedData"))
+        else if (HasAny(manifest, "init") || HasAny(manifest, "seedData") || HasAny(manifest, "injections"))
         {
             throw new InvalidOperationException($"任务包文件缺失：{info.PackageObjectKey}");
         }
+        // 05 §1.2：注入在 Ready 之前、seed 之后执行；失败抛异常由编排层置 Failed
+        await faultInjector.InjectAsync(info, manifest, parameters, packageRoot, ct);
     }
 
     private string? ExtractPackage(AttemptProvisionInfo info)
@@ -72,7 +76,8 @@ public sealed class PackageProvisioner(
             // 只解出运行时需要的目录（init/seed/checks）；另外允许 task.yaml 以外文件忽略
             if (!(normalized.StartsWith("files/init/", StringComparison.Ordinal)
                   || normalized.StartsWith("files/seed/", StringComparison.Ordinal)
-                  || normalized.StartsWith("files/checks/", StringComparison.Ordinal)))
+                  || normalized.StartsWith("files/checks/", StringComparison.Ordinal)
+                  || normalized.StartsWith("files/injections/", StringComparison.Ordinal)))
             {
                 continue;
             }

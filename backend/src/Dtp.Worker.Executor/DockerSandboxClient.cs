@@ -183,6 +183,40 @@ public sealed class DockerSandboxClient : IDisposable
         return inspect.NetworkSettings.Networks.Values.Select(v => v.IPAddress).FirstOrDefault(ip => !string.IsNullOrEmpty(ip));
     }
 
+    public async Task StopContainerAsync(string containerId, CancellationToken ct = default)
+    {
+        try
+        {
+            await _client.Containers.StopContainerAsync(containerId, new ContainerStopParameters { WaitBeforeKillSeconds = 5 }, ct);
+        }
+        catch (DockerApiException)
+        {
+            // 已停止
+        }
+    }
+
+    public async Task StartContainerAsync(string containerId, CancellationToken ct = default)
+    {
+        await _client.Containers.StartContainerAsync(containerId, new ContainerStartParameters(), ct);
+    }
+
+    public async Task KillContainerAsync(string containerId, CancellationToken ct = default)
+    {
+        try
+        {
+            await _client.Containers.KillContainerAsync(containerId, new ContainerKillParameters { Signal = "KILL" }, ct);
+        }
+        catch (DockerApiException)
+        {
+            // 已停止
+        }
+    }
+
+    public async Task PauseContainerAsync(string containerId, CancellationToken ct = default)
+    {
+        await _client.Containers.PauseContainerAsync(containerId, ct);
+    }
+
     public async Task<bool> IsRunningAsync(string containerId, CancellationToken ct = default)
     {
         try
