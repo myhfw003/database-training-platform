@@ -203,6 +203,10 @@ public sealed class Reaper(
             if (!removable) continue;
             logger.LogInformation("removing orphan container {Name} (attempt {AttemptId})", container.Names?.FirstOrDefault(), attemptId);
             await docker.RemoveContainerAsync(container.ID, ct);
+            if (attemptId > 0)
+            {
+                await store.MarkContainersRemovedAsync(attemptId, ct);
+            }
         }
 
         var networks = await docker.Client.Networks.ListNetworksAsync(new NetworksListParameters

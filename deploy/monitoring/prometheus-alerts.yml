@@ -1,0 +1,42 @@
+# Prometheus 告警规则示例（公测 P1，07 §6）。
+# API 在 compose 内网暴露 http://api:8080/metrics（nginx 已屏蔽 /metrics）；在监控机用 docker 网络或端口转发抓取：
+#   scrape_configs: [{job_name: dtp-api, metrics_path: /metrics, static_configs: [{targets: ['api:8080']}]}]
+groups:
+  - name: dtp
+    rules:
+      - alert: DtpApiDown
+        expr: up{job="dtp-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "DTP API 不可抓取"
+      - alert: DtpComponentDown
+        expr: dtp_up == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "DTP 组件 {{ $labels.component }} 不可用"
+      - alert: DtpWorkerDown
+        expr: dtp_up{component="worker"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "DTP Worker 不健康，新实验将无法就绪"
+      - alert: DtpQueueBacklog
+        expr: dtp_queue_length > 20
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "DTP 作业队列积压（{{ $value }}），请检查 Worker 并发与资源"
+      - alert: DtpDiskHigh
+        expr: dtp_disk_used_percent > 85
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "DTP 数据盘使用率 {{ $value }}%"
+      - alert: DtpActiveAttemptsHigh
+        expr: dtp_active_attempts > 80
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "DTP 活跃实验数 {{ $value }}，接近容量上限"

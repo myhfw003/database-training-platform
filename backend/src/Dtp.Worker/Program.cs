@@ -21,10 +21,20 @@ if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
     builder.WebHost.UseUrls("http://0.0.0.0:5101");
 }
 
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console());
+builder.Host.UseSerilog((ctx, cfg) =>
+{
+    var dataDir = ctx.Configuration["Storage:DataDir"] ?? "/data/dtp";
+    cfg.ReadFrom.Configuration(ctx.Configuration)
+        .Enrich.FromLogContext()
+        .WriteTo.Console()
+        // 07 §6：滚动文件日志 /data/dtp/logs/worker-*.log，按天滚动，保留 14 天
+        .WriteTo.File(Path.Combine(dataDir, "logs", "worker-.log"),
+            rollingInterval: RollingInterval.Day,
+            retainedFileCountLimit: 14,
+            fileSizeLimitBytes: 100L * 1024 * 1024,
+            rollOnFileSizeLimit: true,
+            outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}");
+});
 
 var metadataCs = builder.Configuration.GetConnectionString("Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";

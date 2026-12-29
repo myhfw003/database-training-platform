@@ -205,23 +205,18 @@ public sealed partial class FaultInjector(
             case "REP-MASTER-CRASH":
             case "REP-REPLICA-CRASH":
             {
+                // 容器内 mysqld/postgres 是 PID 1，容器内 kill 对其无效（内核忽略 init 进程信号）；
+                // 改用 Docker API 杀/停容器来模拟数据库进程崩溃，用户通过拓扑视图“启动”恢复（触发崩溃恢复/重启复制）。
                 var signal = (Get(p, "signal") ?? "KILL").ToUpperInvariant();
-                var script = sendKill(signal, session.Engine);
-                await RunScriptAsync(info, session, faultId, script, [], timeout, ct);
+                if (signal == "KILL") await docker.KillContainerAsync(session.ContainerId, ct);
+                else await docker.StopContainerAsync(session.ContainerId, ct);
                 var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Min(timeout, 30));
                 while (DateTimeOffset.UtcNow < deadline)
                 {
-                    try
-                    {
-                        await db.ExecuteAsync(session, "SELECT 1", TimeSpan.FromSeconds(2), ct);
-                        await Task.Delay(300, ct);
-                    }
-                    catch (SandboxDbException)
-                    {
-                        return;
-                    }
+                    if (!await docker.IsRunningAsync(session.ContainerId, ct)) return;
+                    await Task.Delay(300, ct);
                 }
-                throw new InvalidOperationException($"{faultId} 注入后数据库仍可连接");
+                throw new InvalidOperationException($"{faultId} 注入后容器仍在运行");
             }
             case "OPS-SERVICE-STOPPED":
             {
@@ -328,13 +323,16 @@ public sealed partial class FaultInjector(
         return result;
     }
 
+    // mysql 官方镜像无 pidof/pgrep：通过 /proc/*/comm 定位 mysqld
+    private const string MySqlPidLookup = "pid=$(for p in /proc/[0-9]*; do [ \"$(cat \"$p/comm\" 2>/dev/null)\" = mysqld ] && { basename \"$p\"; break; }; done)";
+
     private static string sendKill(string signal, string engine)
     {
         if (engine == "mysql")
         {
             return signal == "STOP"
-                ? "kill -TERM $(pidof mysqld)"
-                : "kill -KILL $(pidof mysqld)";
+                ? MySqlPidLookup + "; [ -n \"$pid\" ] && kill -TERM \"$pid\""
+                : MySqlPidLookup + "; [ -n \"$pid\" ] && kill -KILL \"$pid\"";
         }
         return signal == "STOP"
             ? "su postgres -c 'pg_ctl -D /var/lib/postgresql/data-layer stop -m fast' || true"
@@ -386,7 +384,9 @@ public sealed partial class FaultInjector(
         if [ -f /var/lib/postgresql/data-layer/postmaster.pid ]; then
           pid=$(head -1 /var/lib/postgresql/data-layer/postmaster.pid)
         else
-          pid=$(pidof mysqld | awk '{print $1}')
+          for p in /proc/[0-9]*; do
+            if [ "$(cat "$p/comm" 2>/dev/null)" = mysqld ]; then pid=$(basename "$p"); break; fi
+          done
         fi
         [ -n "$pid" ] || { echo "找不到数据库进程" >&2; exit 1; }
         kill -STOP "$pid" 2>/dev/null || true

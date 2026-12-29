@@ -52,4 +52,14 @@ if [[ -d "$DATA_DIR" ]]; then
   fi
 fi
 
+# 告警外发（可选）：设置 DTP_ALERT_WEBHOOK 后，失败时 POST JSON（可接企业微信/钉钉机器人中转或自建告警网关）
+if [[ "$failed" -ne 0 && -n "${DTP_ALERT_WEBHOOK:-}" ]]; then
+  payload="$(printf '{"source":"dtp-healthcheck","host":"%s","time":"%s","message":"DTP 健康检查失败，详见 %s"}' "$(hostname)" "$ts" "$LOG_FILE")"
+  if curl -fsS --max-time 5 -X POST -H 'Content-Type: application/json' -d "$payload" "$DTP_ALERT_WEBHOOK" >/dev/null 2>&1; then
+    log "alert sent to webhook"
+  else
+    log "alert webhook failed: $DTP_ALERT_WEBHOOK"
+  fi
+fi
+
 exit "$failed"

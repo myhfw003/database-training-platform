@@ -10,5 +10,6 @@
     <PackageReference Include="Npgsql" />
     <PackageReference Include="Docker.DotNet.Enhanced" />
     <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.File" />
   </ItemGroup>
 </Project>

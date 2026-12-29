@@ -59,7 +59,7 @@ checkpoints:
     validator:
       type: sqlAssert
       role: target
-      query: "SELECT COUNT(*) FROM pg_constraint WHERE conrelid = 'orders'::regclass AND contype = 'p'"
+      query: "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = 'orders' AND constraint_type = 'PRIMARY KEY'"
       expect:
         operator: equals
         value: 1

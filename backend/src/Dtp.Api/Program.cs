@@ -20,10 +20,20 @@ using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((ctx, cfg) => cfg
-    .ReadFrom.Configuration(ctx.Configuration)
-    .Enrich.FromLogContext()
-    .WriteTo.Console());
+builder.Host.UseSerilog((ctx, cfg) =>
+{
+    var dataDir = ctx.Configuration["Storage:DataDir"] ?? "/data/dtp";
+    cfg.ReadFrom.Configuration(ctx.Configuration)
+        .Enrich.FromLogContext()
+        .WriteTo.Console()
+        // 07 §6：滚动文件日志 /data/dtp/logs/api-*.log，按天滚动，保留 14 天
+        .WriteTo.File(Path.Combine(dataDir, "logs", "api-.log"),
+            rollingInterval: RollingInterval.Day,
+            retainedFileCountLimit: 14,
+            fileSizeLimitBytes: 100L * 1024 * 1024,
+            rollOnFileSizeLimit: true,
+            outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}");
+});
 
 var metadataCs = builder.Configuration.GetConnectionString("Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";
@@ -170,6 +180,44 @@ if (args.Contains("import-builtin-tasks"))
 
 await TryMigrateAndSeedAsync(app);
 
+// P1 错误文案统一：请求体解析失败与无响应体的 4xx/5xx 统一返回 { errorCode, message }
+app.Use(async (ctx, next) =>
+{
+    try
+    {
+        await next();
+    }
+    catch (BadHttpRequestException)
+    {
+        if (!ctx.Response.HasStarted)
+        {
+            await ApiResults.WriteErrorAsync(ctx, StatusCodes.Status400BadRequest, "invalid_request", "请求体格式不正确或为空");
+        }
+    }
+});
+app.UseStatusCodePages(async statusCtx =>
+{
+    var ctx = statusCtx.HttpContext;
+    if (ctx.Response.HasStarted || ctx.Response.ContentLength is not null || ctx.Response.ContentType is not null)
+    {
+        return;
+    }
+    var code = ctx.Response.StatusCode;
+    var (errorCode, message) = code switch
+    {
+        StatusCodes.Status400BadRequest => ("invalid_request", "请求参数不正确"),
+        StatusCodes.Status401Unauthorized => ("unauthorized", "请先登录或登录已过期"),
+        StatusCodes.Status403Forbidden => ("forbidden", "没有权限访问该资源"),
+        StatusCodes.Status404NotFound => ("not_found", "接口或资源不存在"),
+        StatusCodes.Status405MethodNotAllowed => ("method_not_allowed", "不支持的请求方法"),
+        StatusCodes.Status413PayloadTooLarge => ("payload_too_large", "请求体过大"),
+        StatusCodes.Status415UnsupportedMediaType => ("unsupported_media_type", "不支持的请求内容类型"),
+        StatusCodes.Status429TooManyRequests => ("rate_limited", "请求过于频繁，请稍后再试"),
+        >= 500 => ("internal_error", "服务器内部错误，请稍后重试"),
+        _ => ("request_failed", "请求失败"),
+    };
+    await ApiResults.WriteErrorAsync(ctx, code, errorCode, message);
+});
 app.UseAuthentication();
 app.UseMiddleware<CurrentUserMiddleware>();
 app.UseMiddleware<AbuseRateLimitMiddleware>();
@@ -229,6 +277,7 @@ app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapAdminEndpoints();
 app.MapAdminOpsEndpoints();
+app.MapMetricsEndpoints();
 app.MapPublishingQueryEndpoints();
 app.MapAttemptEndpoints();
 app.MapAttemptProgressEndpoints();
