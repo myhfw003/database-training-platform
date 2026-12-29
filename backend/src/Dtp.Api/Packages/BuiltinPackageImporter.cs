@@ -80,6 +80,14 @@ public static class BuiltinPackageImporter
 
                 var contentHash = PackageValidator.Sha256Hex(zip);
                 var existing = await db.TaskVersions.FirstOrDefaultAsync(v => v.TaskId == task.Id && v.Version == version, ct);
+                // 迁移种子创建的占位版本（packageObjectKey 以 task-packages/ 开头）与历史内置导入版本允许原地更新；
+                // 用户上传并发布的版本保持不可变。
+                var isPlaceholder = existing is not null && existing.PackageObjectKey.StartsWith("task-packages/", StringComparison.Ordinal);
+                var isBuiltinManaged = existing?.TrialResult is { } tr
+                    && tr.RootElement.ValueKind == JsonValueKind.Object
+                    && tr.RootElement.TryGetProperty("source", out var src)
+                    && src.GetString() == "builtin_import";
+                var mutable = isPlaceholder || isBuiltinManaged;
                 if (existing is not null && existing.ContentHash == contentHash
                     && existing.State is TaskState.Published or TaskState.Deprecated)
                 {
@@ -92,7 +100,7 @@ public static class BuiltinPackageImporter
                     skipped++;
                     continue;
                 }
-                if (existing is not null && existing.State is TaskState.Published or TaskState.Deprecated)
+                if (existing is not null && !mutable && existing.State is TaskState.Published or TaskState.Deprecated)
                 {
                     errors.Add($"{slug}@{version}: 已发布版本内容不可变，已跳过（如需更新请提升版本号）");
                     continue;
@@ -110,8 +118,8 @@ public static class BuiltinPackageImporter
                 entity.PackageObjectKey = $"{slug}/{version}/package.zip";
                 entity.Title = manifest["title"]?.ToString() ?? slug;
                 entity.Summary = manifest["summary"]?.ToString() ?? "";
-                entity.Difficulty = (short)(manifest["difficulty"]?.GetValue<int>() ?? 1);
-                entity.EstimatedMinutes = manifest["estimatedMinutes"]?.GetValue<int>() ?? 30;
+                entity.Difficulty = (short)ToInt(manifest["difficulty"], 1);
+                entity.EstimatedMinutes = ToInt(manifest["estimatedMinutes"], 30);
                 entity.DbEngine = (manifest["db"] as JsonObject)?["engine"]?.ToString() ?? "";
                 entity.Topology = manifest["topology"]?.ToString() ?? "";
                 entity.Tags = (manifest["tags"] as JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToArray() ?? [];
@@ -136,6 +144,15 @@ public static class BuiltinPackageImporter
         return new ImportSummary(imported, updated, skipped, errors);
     }
 
+    private static int ToInt(JsonNode? node, int fallback)
+    {
+        if (node is not JsonValue v) return fallback;
+        var text = v.ToJsonString();
+        if (int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var i)) return i;
+        if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)) return (int)d;
+        return fallback;
+    }
+
     private static byte[] ZipDirectory(string dir, string prefix)
     {
         using var ms = new MemoryStream();
@@ -144,7 +161,10 @@ public static class BuiltinPackageImporter
             foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
             {
                 var rel = Path.GetRelativePath(dir, file).Replace('\\', '/');
-                using var entryStream = zip.CreateEntry($"{prefix}/{rel}").Open();
+                // 固定条目时间戳，保证同一目录多次打包得到相同 content_hash
+                var entry = zip.CreateEntry($"{prefix}/{rel}");
+                entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                using var entryStream = entry.Open();
                 using var fs = File.OpenRead(file);
                 fs.CopyTo(entryStream);
             }

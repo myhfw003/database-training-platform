@@ -120,8 +120,8 @@ public static class PackageEndpoints
         var topology = validation.Manifest["topology"]?.ToString() ?? "";
         var title = validation.Manifest["title"]?.ToString() ?? slug;
         var summary = validation.Manifest["summary"]?.ToString() ?? "";
-        var difficulty = (short)(validation.Manifest["difficulty"]?.GetValue<int>() ?? 1);
-        var estimatedMinutes = validation.Manifest["estimatedMinutes"]?.GetValue<int>() ?? 30;
+        var difficulty = (short)ToInt(validation.Manifest["difficulty"], 1);
+        var estimatedMinutes = ToInt(validation.Manifest["estimatedMinutes"], 30);
         var tags = (validation.Manifest["tags"] as System.Text.Json.Nodes.JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToArray() ?? [];
         var knowledgePoints = (validation.Manifest["knowledgePoints"] as System.Text.Json.Nodes.JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToArray() ?? [];
         var checkpoints = validation.Manifest["checkpoints"] as System.Text.Json.Nodes.JsonArray ?? [];
@@ -183,6 +183,15 @@ public static class PackageEndpoints
             state = "trial",
             nextStep = "调用 trial-run 启动试运行，完成度 100% 后发布",
         }, statusCode: StatusCodes.Status201Created);
+    }
+
+    private static int ToInt(System.Text.Json.Nodes.JsonNode? node, int fallback)
+    {
+        if (node is not System.Text.Json.Nodes.JsonValue v) return fallback;
+        var text = v.ToJsonString();
+        if (int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var i)) return i;
+        if (double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)) return (int)d;
+        return fallback;
     }
 
     private static async Task<IResult> StartTrialRun(
