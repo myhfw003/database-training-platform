@@ -431,6 +431,9 @@ public sealed class WorkerStore
                     ev.Parameters.AddWithValue("id", attemptId);
                     ev.Parameters.AddWithValue("now", finishedAt);
                     await ev.ExecuteNonQueryAsync(ct);
+                    await using var freeze = new NpgsqlCommand("UPDATE er_models SET is_frozen = true WHERE attempt_id = @id AND NOT is_frozen", conn, tx);
+                    freeze.Parameters.AddWithValue("id", attemptId);
+                    await freeze.ExecuteNonQueryAsync(ct);
                 }
                 else
                 {

@@ -24,6 +24,16 @@ public static class SqlGateway
     public static IApplicationBuilder UseSqlGateway(this IApplicationBuilder app) =>
         app.Use(async (ctx, next) =>
         {
+            if (ctx.Request.Path.Equals("/sql/introspect", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!HttpMethods.IsPost(ctx.Request.Method))
+                {
+                    await WriteErrorAsync(ctx, StatusCodes.Status405MethodNotAllowed, "method_not_allowed", "仅支持 POST");
+                    return;
+                }
+                await HandleIntrospectAsync(ctx);
+                return;
+            }
             if (!ctx.Request.Path.Equals("/sql/exec", StringComparison.OrdinalIgnoreCase))
             {
                 await next();
@@ -38,6 +48,63 @@ public static class SqlGateway
         });
 
     private sealed record SqlExecRequest(long AttemptId, string? Role, string? Sql, long? UserId);
+
+    private sealed record IntrospectRequest(long AttemptId, string? Role);
+
+    private static async Task HandleIntrospectAsync(HttpContext ctx)
+    {
+        var logger = ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("SqlGateway");
+        var keys = ctx.RequestServices.GetRequiredService<InternalKeys>();
+        var registry = ctx.RequestServices.GetRequiredService<SandboxRegistry>();
+        var introspector = ctx.RequestServices.GetRequiredService<ErIntrospector>();
+
+        byte[] body;
+        using (var ms = new MemoryStream())
+        {
+            await ctx.Request.Body.CopyToAsync(ms, ctx.RequestAborted);
+            body = ms.ToArray();
+        }
+        var timestamp = ctx.Request.Headers[InternalHmac.TimestampHeader].ToString();
+        var signature = ctx.Request.Headers[InternalHmac.SignatureHeader].ToString();
+        if (!InternalHmac.VerifySignature(keys.HmacKey, "POST", ctx.Request.Path, timestamp, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), body, signature))
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status401Unauthorized, "invalid_signature", "内部请求签名无效");
+            return;
+        }
+        IntrospectRequest? req;
+        try
+        {
+            req = JsonSerializer.Deserialize<IntrospectRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status400BadRequest, "invalid_request", "请求体无法解析");
+            return;
+        }
+        if (req is null || req.AttemptId <= 0)
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status400BadRequest, "invalid_request", "缺少 attemptId");
+            return;
+        }
+        var role = string.IsNullOrWhiteSpace(req.Role) ? "primary" : req.Role.Trim();
+        if (!registry.TryGetRole(req.AttemptId, role, out var session))
+        {
+            await WriteErrorAsync(ctx, StatusCodes.Status409Conflict, "sandbox_unavailable", "沙箱会话不存在（服务重启或环境已销毁），请重新开始实验");
+            return;
+        }
+        try
+        {
+            var model = await introspector.IntrospectAsync(session, ctx.RequestAborted);
+            ctx.Response.ContentType = "application/json; charset=utf-8";
+            await ctx.Response.WriteAsJsonAsync(new { ok = true, model });
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "introspect failed for attempt {AttemptId}", req.AttemptId);
+            ctx.Response.ContentType = "application/json; charset=utf-8";
+            await ctx.Response.WriteAsJsonAsync(new { ok = false, error = new { code = "introspect_failed", message = ex.GetBaseException().Message } });
+        }
+    }
 
     private static async Task HandleExecAsync(HttpContext ctx)
     {

@@ -59,6 +59,7 @@ builder.Services.AddSingleton(new WorkerStore(metadataCs));
 builder.Services.AddSingleton<SandboxRegistry>();
 builder.Services.AddSingleton<DockerSandboxClient>();
 builder.Services.AddSingleton<SandboxDbClient>();
+builder.Services.AddSingleton<ErIntrospector>();
 var evaluatorOptions = new EvaluatorOptions
 {
     AllowCustomCheck = bool.TryParse(builder.Configuration["Security:AllowCustomCheck"], out var allowCustom) && allowCustom,
