@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Dtp.Api/Dtp.Api.csproj" />
+    <Project Path="src/Dtp.Shared/Dtp.Shared.csproj" />
+    <Project Path="src/Dtp.Worker/Dtp.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Dtp.Tests/Dtp.Tests.csproj" />
+  </Folder>
+</Solution>

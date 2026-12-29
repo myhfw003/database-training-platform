@@ -1,0 +1,19 @@
+# 构建上下文为仓库根目录：docker build -f deploy/images/Dockerfile.api .
+ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
+ARG DOTNET_RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:10.0
+
+FROM ${DOTNET_SDK_IMAGE} AS build
+WORKDIR /src
+COPY backend/Directory.Build.props backend/Directory.Packages.props backend/DatabaseTrainingPlatform.slnx ./
+COPY backend/src/Dtp.Api/Dtp.Api.csproj src/Dtp.Api/
+COPY backend/src/Dtp.Shared/Dtp.Shared.csproj src/Dtp.Shared/
+RUN dotnet restore src/Dtp.Api/Dtp.Api.csproj
+COPY backend/ ./
+RUN dotnet publish src/Dtp.Api/Dtp.Api.csproj -c Release -o /app/publish --no-restore
+
+FROM ${DOTNET_RUNTIME_IMAGE}
+WORKDIR /app
+ENV ASPNETCORE_URLS=http://0.0.0.0:8080
+COPY --from=build /app/publish .
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Dtp.Api.dll"]

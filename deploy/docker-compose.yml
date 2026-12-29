@@ -1,0 +1,168 @@
+# 数据库训练平台 · 单机 Docker Compose 部署（07 §1）
+# 使用前：cp .env.example .env，填写全部必填项（尤其是 SEAWEEDFS_TAG）。
+# 镜像 tag 一律在 .env 中固定，不使用 latest。
+
+name: dtp
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+services:
+  nginx:
+    image: dtp-nginx:${DTP_TAG:?set DTP_TAG in .env}
+    build:
+      context: ..
+      dockerfile: deploy/images/Dockerfile.nginx
+      args:
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginx:1.28-alpine}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    networks:
+      - dtp-edge
+      - dtp-net
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging: *default-logging
+
+  api:
+    image: dtp-api:${DTP_TAG:?set DTP_TAG in .env}
+    build:
+      context: ..
+      dockerfile: deploy/images/Dockerfile.api
+      args:
+        DOTNET_SDK_IMAGE: ${DOTNET_SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
+        DOTNET_RUNTIME_IMAGE: ${DOTNET_RUNTIME_IMAGE:-mcr.microsoft.com/dotnet/aspnet:10.0}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      ConnectionStrings__Metadata: "Host=postgres;Port=5432;Database=dtp;Username=${POSTGRES_USER:?set POSTGRES_USER in .env};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      FileStore__Endpoint: http://seaweedfs:8333
+      Worker__InternalBaseUrl: http://worker:5101
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
+      Cors__Origins: ${CORS_ORIGINS:-}
+    volumes:
+      - /data/dtp:/data/dtp
+      - ./whitelist.txt:/app/config/whitelist.txt:ro
+    networks:
+      - dtp-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\\r\\nHost: api\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+
+  worker:
+    image: dtp-worker:${DTP_TAG:?set DTP_TAG in .env}
+    build:
+      context: ..
+      dockerfile: deploy/images/Dockerfile.worker
+      args:
+        DOTNET_SDK_IMAGE: ${DOTNET_SDK_IMAGE:-mcr.microsoft.com/dotnet/sdk:10.0}
+        DOTNET_RUNTIME_IMAGE: ${DOTNET_RUNTIME_IMAGE:-mcr.microsoft.com/dotnet/aspnet:10.0}
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_URLS: http://0.0.0.0:5101
+      ConnectionStrings__Metadata: "Host=postgres;Port=5432;Database=dtp;Username=${POSTGRES_USER:?set POSTGRES_USER in .env};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      Docker__SocketPath: /var/run/docker.sock
+      Worker__Concurrency: "5"
+      Security__AllowCustomCheck: "false"
+      FileStore__Endpoint: http://seaweedfs:8333
+      Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /data/dtp:/data/dtp
+    networks:
+      - dtp-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - "exec 3<>/dev/tcp/127.0.0.1/5101 && printf 'GET /healthz HTTP/1.0\\r\\nHost: worker\\r\\n\\r\\n' >&3 && head -1 <&3 | grep -q ' 200 '"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dtp
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks:
+      - dtp-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d dtp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *default-logging
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:${SEAWEEDFS_TAG:?set SEAWEEDFS_TAG in .env}
+    restart: unless-stopped
+    command:
+      - server
+      - -dir=/data
+      - -master.port=9333
+      - -volume.port=8080
+      - -filer
+      - -filer.port=8888
+      - -s3
+      - -s3.port=8333
+    volumes:
+      - sw-data:/data
+    networks:
+      - dtp-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
+
+networks:
+  # 内部网络：api/worker/postgres/seaweedfs 互通，不发布端口到宿主机
+  dtp-net:
+    internal: true
+  # 边缘网络：仅 nginx 接入并发布 80
+  dtp-edge: {}
+
+volumes:
+  pg-data: {}
+  sw-data: {}

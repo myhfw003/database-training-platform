@@ -1,0 +1,10 @@
+**/node_modules
+**/dist
+**/bin
+**/obj
+**/TestResults
+.git
+docs/screenshots
+prototype
+deploy/offline
+deploy/.env
