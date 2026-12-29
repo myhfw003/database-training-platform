@@ -1,0 +1,110 @@
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: #f5f7fa;
+}
+
+.mono {
+  font-family: "JetBrains Mono", Consolas, monospace;
+}
+
+.terminal {
+  background: #0b1021;
+  color: #d6e1ff;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 12px 14px;
+  height: 420px;
+  overflow-y: auto;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.terminal-input-line {
+  display: flex;
+  align-items: center;
+  background: #0b1021;
+  color: #d6e1ff;
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 13px;
+  padding: 0 14px 12px;
+  border-radius: 0 0 6px 6px;
+}
+
+.terminal-input-line input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  margin-left: 4px;
+}
+
+.prompt {
+  color: #7ee787;
+}
+
+.sql-textarea textarea {
+  font-family: "JetBrains Mono", Consolas, monospace !important;
+  font-size: 14px !important;
+}
+
+.er-node {
+  background: #fff;
+  border: 1px solid #2f54eb;
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-width: 150px;
+  font-size: 12px;
+}
+
+.er-node-title {
+  font-weight: 600;
+  color: #2f54eb;
+  margin-bottom: 2px;
+}
+
+.er-node-attr {
+  color: #555;
+  line-height: 1.6;
+}
+
+.er-node-attr.pk {
+  color: #cf1322;
+  font-weight: 600;
+}
+
+.er-node-attr.fk {
+  color: #0958d9;
+}
+
+.page-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px 20px;
+}
+
+.attempt-header {
+  background: #fff;
+  border-radius: 8px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.tab-pane {
+  background: #fff;
+  border-radius: 8px;
+  padding: 16px;
+  min-height: 520px;
+}
