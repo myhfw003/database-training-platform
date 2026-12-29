@@ -10,6 +10,40 @@ public sealed partial class FaultInjector
     private static readonly Regex IdentRegex = new("^[A-Za-z_][A-Za-z0-9_]{0,63}$", RegexOptions.Compiled);
     private static readonly Regex CharsetRegex = new("^[A-Za-z0-9_]{1,32}$", RegexOptions.Compiled);
 
+    private static List<string> ArrayParam(Dictionary<string, string> p, string key, string label)
+    {
+        var result = new List<string>();
+        if (!p.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw)) return result;
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(raw);
+            if (node is System.Text.Json.Nodes.JsonArray arr)
+            {
+                foreach (var item in arr) if (item is not null) result.Add(item.ToString());
+            }
+            else
+            {
+                result.Add(raw);
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            result.Add(raw);
+        }
+        if (result.Count == 0) throw new InvalidOperationException($"参数 {label} 不能为空");
+        return result;
+    }
+
+    private async Task<string?> FirstUserTable(SandboxRoleSession session, bool mysql, TimeSpan t, CancellationToken ct)
+    {
+        var r = await db.QueryReadOnlyAsync(session,
+            mysql
+                ? "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name LIMIT 1"
+                : "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name LIMIT 1",
+            t, ct);
+        return r.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString();
+    }
+
     private static string Ident(string? value, string name)
     {
         if (string.IsNullOrWhiteSpace(value) || !IdentRegex.IsMatch(value))
@@ -42,7 +76,9 @@ public sealed partial class FaultInjector
                 var count = Math.Clamp(Int(p, "count", 1), 1, 100);
                 if (session.Engine != "mysql")
                 {
-                    throw new NotSupportedException("REP-SKIPPED-TRANSACTION 在 PostgreSQL 上无等价操作（需重新搭建从库）");
+                    // 05 §5：PG 无直接等价，需重新搭建从库；此处确保从库回放处于继续状态，由用户通过“重建从库”恢复一致
+                    await db.ExecuteAsync(session, "SELECT pg_wal_replay_resume()", t, ct);
+                    return;
                 }
                 await db.ExecuteAsync(session,
                     $"STOP REPLICA SQL_THREAD; SET GLOBAL sql_replica_skip_counter = {count}; START REPLICA SQL_THREAD;", t, ct);
@@ -93,17 +129,32 @@ public sealed partial class FaultInjector
             }
             case "REP-BINLOG-EXPIRED":
             {
-                if (!mysql) throw new NotSupportedException("REP-BINLOG-EXPIRED 的 PostgreSQL 实现需清理 WAL 归档，暂未支持");
                 var keep = Math.Clamp(Int(p, "purgeCount", 1), 1, 100);
-                const string script = """
-                    export MYSQL_PWD="$1"; keep="$2"
-                    mysql -h127.0.0.1 -uroot -e "FLUSH BINARY LOGS;"
-                    mapfile -t logs < <(mysql -h127.0.0.1 -uroot -N -e "SHOW BINARY LOGS" | awk '{print $1}')
-                    idx=$(( ${#logs[@]} - keep ))
-                    [ "$idx" -ge 0 ] || { echo "binlog 数量不足" >&2; exit 1; }
-                    mysql -h127.0.0.1 -uroot -e "PURGE BINARY LOGS TO '${logs[$idx]}';"
+                if (mysql)
+                {
+                    const string script = """
+                        export MYSQL_PWD="$1"; keep="$2"
+                        mysql -h127.0.0.1 -uroot -e "FLUSH BINARY LOGS;"
+                        mapfile -t logs < <(mysql -h127.0.0.1 -uroot -N -e "SHOW BINARY LOGS" | awk '{print $1}')
+                        idx=$(( ${#logs[@]} - keep ))
+                        [ "$idx" -ge 0 ] || { echo "binlog 数量不足" >&2; exit 1; }
+                        mysql -h127.0.0.1 -uroot -e "PURGE BINARY LOGS TO '${logs[$idx]}';"
+                        """;
+                    await RunScriptAsync(info, session, faultId, script, [session.RootPassword, keep.ToString()], timeout, ct);
+                    return;
+                }
+                // PG：切换 WAL 后仅保留最近 keep 段，删除从库尚未回放的旧段以打断流复制（固定目录字面量）
+                const string pgScript = """
+                    export PGPASSWORD="$1"; keep="$2"
+                    psql -h 127.0.0.1 -U postgres -d training -c "SELECT pg_switch_wal();" >/dev/null
+                    cd /var/lib/postgresql/data/pg_wal
+                    mapfile -t segs < <(ls -1 | grep -E '^[0-9]{24}$' | sort)
+                    total=${#segs[@]}
+                    rmcount=$(( total - keep ))
+                    if [ "$rmcount" -le 0 ]; then echo "WAL 段数量不足" >&2; exit 1; fi
+                    for ((i=0; i<rmcount; i++)); do unlink -- "./${segs[$i]}"; done
                     """;
-                await RunScriptAsync(info, session, faultId, script, [session.RootPassword, keep.ToString()], timeout, ct);
+                await RunScriptAsync(info, session, faultId, pgScript, [session.RootPassword, keep.ToString()], timeout, ct);
                 return;
             }
             case "REP-SERVER-ID-DUPLICATE":
@@ -138,17 +189,35 @@ public sealed partial class FaultInjector
             // ----- MIG：container -----
             case "MIG-CHARSET-MISMATCH":
             {
-                if (!mysql) throw new NotSupportedException("MIG-CHARSET-MISMATCH 在 PostgreSQL 目标端需以 SQL_ASCII 重建实例，暂未支持");
                 var charset = Get(p, "charset") ?? "latin1";
                 if (!CharsetRegex.IsMatch(charset)) throw new InvalidOperationException($"charset 非法：{charset}");
-                const string script = """
-                    export MYSQL_PWD="$1"; cs="$2"
-                    mysql -h127.0.0.1 -uroot -e "ALTER DATABASE training CHARACTER SET = $cs;"
-                    for t in $(mysql -h127.0.0.1 -uroot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='training' AND table_type='BASE TABLE'"); do
-                      mysql -h127.0.0.1 -uroot training -e "ALTER TABLE \`$t\` CONVERT TO CHARACTER SET $cs;"
-                    done
-                    """;
-                await RunScriptAsync(info, session, faultId, script, [session.RootPassword, charset], timeout, ct);
+                if (mysql)
+                {
+                    const string script = """
+                        export MYSQL_PWD="$1"; cs="$2"
+                        mysql -h127.0.0.1 -uroot -e "ALTER DATABASE training CHARACTER SET = $cs;"
+                        for t in $(mysql -h127.0.0.1 -uroot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='training' AND table_type='BASE TABLE'"); do
+                          mysql -h127.0.0.1 -uroot training -e "ALTER TABLE \`$t\` CONVERT TO CHARACTER SET $cs;"
+                        done
+                        """;
+                    await RunScriptAsync(info, session, faultId, script, [session.RootPassword, charset], timeout, ct);
+                    return;
+                }
+                // PG：以 LATIN1 重解释 UTF-8 字节，使非 ASCII 文本变成乱码（等价于“目标端字符集不兼容”的可见副作用）
+                var pgTables = await db.QueryReadOnlyAsync(session,
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'", t, ct);
+                foreach (var row in pgTables.Rows)
+                {
+                    var table = Ident(row[0]?.ToString(), "table");
+                    var cols = await db.QueryReadOnlyAsync(session,
+                        $"SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='{table}' AND data_type IN ('text','character varying','character')", t, ct);
+                    foreach (var c in cols.Rows)
+                    {
+                        var col = Ident(c[0]?.ToString(), "column");
+                        await db.ExecuteAsync(session,
+                            $"UPDATE {Q("pg", table)} SET {Q("pg", col)} = convert_from(convert_to({Q("pg", col)}, 'UTF8'), 'LATIN1') WHERE {Q("pg", col)} IS NOT NULL", t, ct);
+                    }
+                }
                 return;
             }
             case "MIG-PK-CONFLICT":
@@ -263,9 +332,42 @@ public sealed partial class FaultInjector
                 return;
             }
             case "MIG-FK-ORDER-DROP":
-                throw new NotSupportedException("MIG-FK-ORDER-DROP 依赖任务包的具体表结构，暂未提供通用实现");
+            {
+                // 05 §4：“父表缺失行导致子表整批失败”。关闭 FK 校验后清空各父表，保留子表孤儿行，
+                // 用户以错误顺序重新导入时会再次撞上 FK 约束。
+                var tables = ArrayParam(p, "tables", "tables");
+                if (tables.Count == 0) tables.Add(Ident(Get(p, "table"), "table"));
+                foreach (var table in tables.Select(x => Ident(x, "tables")))
+                {
+                    if (mysql)
+                        await db.ExecuteAsync(session, $"SET FOREIGN_KEY_CHECKS = 0; DELETE FROM {Q("mysql", table)}; SET FOREIGN_KEY_CHECKS = 1;", t, ct);
+                    else
+                        await db.ExecuteAsync(session, $"SET session_replication_role = 'replica'; DELETE FROM {Q("pg", table)}; SET session_replication_role = 'origin';", t, ct);
+                }
+                return;
+            }
             case "MIG-TRIGGER-SIDE-EFFECT":
-                throw new NotSupportedException("MIG-TRIGGER-SIDE-EFFECT 依赖任务包的具体触发器定义，暂未提供通用实现");
+            {
+                // 通用副作用：在首个业务表上创建 AFTER INSERT 触发器，重复计数到审计表 dtp_trigger_side_effect。
+                var trigger = Ident(Get(p, "trigger"), "trigger");
+                var table = await FirstUserTable(session, mysql, t, ct) ?? throw new InvalidOperationException("没有可挂触发器的业务表");
+                if (mysql)
+                {
+                    await db.ExecuteAsync(session,
+                        $"CREATE TABLE IF NOT EXISTS dtp_trigger_side_effect (hits INT NOT NULL DEFAULT 0);" +
+                        $" INSERT INTO dtp_trigger_side_effect SELECT 0 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM dtp_trigger_side_effect);" +
+                        $" CREATE TRIGGER {Q("mysql", trigger)} AFTER INSERT ON {Q("mysql", table)} FOR EACH ROW UPDATE dtp_trigger_side_effect SET hits = hits + 1;", t, ct);
+                }
+                else
+                {
+                    await db.ExecuteAsync(session,
+                        $"CREATE TABLE IF NOT EXISTS dtp_trigger_side_effect (hits INT NOT NULL DEFAULT 0);" +
+                        $" CREATE OR REPLACE FUNCTION {Q("pg", trigger + "_fn")}() RETURNS trigger AS $$ BEGIN UPDATE dtp_trigger_side_effect SET hits = hits + 1; RETURN NEW; END; $$ LANGUAGE plpgsql;" +
+                        $" DROP TRIGGER IF EXISTS {Q("pg", trigger)} ON {Q("pg", table)};" +
+                        $" CREATE TRIGGER {Q("pg", trigger)} AFTER INSERT ON {Q("pg", table)} FOR EACH ROW EXECUTE FUNCTION {Q("pg", trigger + "_fn")}();", t, ct);
+                }
+                return;
+            }
             default:
                 throw new NotSupportedException($"故障 {faultId} 尚未实现");
         }

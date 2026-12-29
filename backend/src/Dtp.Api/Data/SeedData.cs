@@ -106,7 +106,7 @@ public static class SeedData
             """{}""", 30),
         new("REP-DIVERGED-DATA", "从库数据分叉", "REP", "container", false, ["mysql-replication", "pg-replication"],
             """{"type":"object","additionalProperties":false,"properties":{"table":{"type":"string"},"rows":{"type":"integer","minimum":1,"maximum":10000,"default":5}},"required":["table"]}""", 30),
-        new("REP-SERVER-ID-DUPLICATE", "server_id 重复", "REP", "container", false, ["mysql-replication", "pg-replication"],
+        new("REP-SERVER-ID-DUPLICATE", "server_id 重复", "REP", "container", false, ["mysql-replication"],
             """{"type":"object","additionalProperties":false,"properties":{"id":{"type":"integer"}}}""", 60),
         new("REP-SOURCE-HOST-CHANGED", "复制源地址错误", "REP", "container", false, ["mysql-replication", "pg-replication"],
             """{}""", 60),

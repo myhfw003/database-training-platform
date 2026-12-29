@@ -168,7 +168,22 @@ public sealed partial class FaultInjector(
                 return;
             }
             case "OPS-DATA-DIR-CORRUPT":
-                throw new NotSupportedException("OPS-DATA-DIR-CORRUPT 需在数据库停止状态下写入数据文件，暂未实现");
+            {
+                var whichFile = Get(p, "file") ?? throw new InvalidOperationException("OPS-DATA-DIR-CORRUPT 缺少 params.file（ibdata1 / pg_control / redo）");
+                var target = whichFile switch
+                {
+                    "ibdata1" when session.Engine == "postgresql" => throw new InvalidOperationException("ibdata1 仅适用于 MySQL"),
+                    "pg_control" or "redo" when session.Engine == "mysql" => throw new InvalidOperationException($"{whichFile} 仅适用于 PostgreSQL"),
+                    "ibdata1" => "/var/lib/mysql/ibdata1",
+                    "pg_control" => "/var/lib/postgresql/data/global/pg_control",
+                    "redo" => "/var/lib/postgresql/data/pg_wal",
+                    _ => throw new InvalidOperationException($"不支持的数据文件类型：{whichFile}"),
+                };
+                // 05 §3：在数据库“停止”状态下写入随机字节；这里用 SIGSTOP 暂停进程（容器保持运行），
+                // 破坏数据文件后 SIGCONT 恢复，用户排查日志并从备份恢复。
+                await RunScriptAsync(info, session, faultId, DataDirCorruptScript, [target], timeout, ct);
+                return;
+            }
             default:
                 if (faultId.StartsWith("MIG-", StringComparison.Ordinal) || faultId.StartsWith("REP-", StringComparison.Ordinal))
                 {
@@ -355,6 +370,28 @@ public sealed partial class FaultInjector(
         [ -f "$f" ] || { echo "目标文件不存在: $f" >&2; exit 1; }
         sz=$(stat -c%s "$f")
         truncate -s $(( sz * keep / 100 )) "$f"
+        """;
+
+    // 暂停数据库进程→破坏数据文件→恢复进程；mysql/ptid 与 pg postmaster 用信号而非容器停止，便于后续 exec 排查
+    private const string DataDirCorruptScript = """
+        target="$1"
+        if [ -f /var/lib/postgresql/data/postmaster.pid ]; then
+          pid=$(head -1 /var/lib/postgresql/data/postmaster.pid)
+        else
+          pid=$(pidof mysqld | awk '{print $1}')
+        fi
+        [ -n "$pid" ] || { echo "找不到数据库进程" >&2; exit 1; }
+        kill -STOP "$pid" 2>/dev/null || true
+        sleep 1
+        if [ -d "$target" ]; then
+          # redo：直接破坏最早的 WAL 段文件
+          seg=$(ls -1 "$target" 2>/dev/null | grep -E '^[0-9]{24}$' | head -1)
+          [ -n "$seg" ] || seg=$(ls -1 "$target" 2>/dev/null | head -1)
+          [ -n "$seg" ] && dd if=/dev/urandom of="$target/$seg" bs=1k count=4 conv=notrunc 2>/dev/null
+        else
+          dd if=/dev/urandom of="$target" bs=1k count=4 conv=notrunc 2>/dev/null
+        fi
+        kill -CONT "$pid" 2>/dev/null || true
         """;
 
     private const string WriteConfigScript = """

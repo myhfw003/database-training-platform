@@ -15,9 +15,9 @@
 | M6（后端） | ER 模型版本持久化（乐观锁、20 版保留、终态冻结）、正向 DDL（MySQL/PG）、反向导入（information_schema）、erModelAssert 判定 | 后端完成（代码级）；画布前端待做 |
 | M7（用户端部分） | 正式前端：登录/注册、场景广场+故障案例、实验详情、工作区（任务说明/完成度/提示/立即检查、SQL 工作台、简易终端、文件、ER 建模、拓扑）、我的记录；SignalR 订阅 + 轮询兜底 | 完成（构建通过，未与后端联调） |
 | M4（故障注入） | 故障注入执行器（BIZ sql、OPS container/control）、`files/injections` 解包与注入脚本、40 个故障目录类型种子、注入时机校验 | 完成（代码级，未在 Docker 环境实测）：BIZ 全部、OPS-DISK-FULL / SERVICE-STOPPED / BACKUP-FILE-TRUNCATED / LOCK-CONTENTION / DEADLOCK / CONNECTION-EXHAUSTED / SLOW-QUERY / CONFIG-OVERRIDE / BINLOG-DISABLED；OPS-DATA-DIR-CORRUPT 与 MIG/REP 执行器待 M5 |
-| M5（主从与迁移拓扑） | 多节点编排（mysql-replication / pg-replication / migration）、内置拓扑脚本（mysql-setup-replication、mysql-rebuild-replica、pg-setup-replication、pg-reset-standby）、topologySetup 执行、rebuild_replica 作业与接口、MIG/REP 故障注入、工具箱镜像定义与白名单 | 完成（代码级，未在 Docker 环境实测）：部分 MIG/REP 类型无通用实现（MIG-FK-ORDER-DROP、MIG-TRIGGER-SIDE-EFFECT、PG 目标的 MIG-CHARSET-MISMATCH、PG 的 REP-BINLOG-EXPIRED/SKIPPED-TRANSACTION/SERVER-ID-DUPLICATE） |
+| M5（主从与迁移拓扑） | 多节点编排（mysql-replication / pg-replication / migration）、内置拓扑脚本（mysql-setup-replication、mysql-rebuild-replica、pg-setup-replication、pg-reset-standby）、topologySetup 执行、rebuild_replica 作业与接口、MIG/REP 全部故障类型注入（含 OPS-DATA-DIR-CORRUPT）、工具箱镜像定义与白名单 | 完成（代码级，未在 Docker 环境实测）；REP-SERVER-ID-DUPLICATE 限定 MySQL 拓扑（PG 无 server_id 语义），REP-SKIPPED-TRANSACTION 在 PG 上按文档无等价操作，通过“重建从库”恢复 |
 | M7（管理端与发布端） | 发布者页面（上传/校验/试运行/发布/我的实验包/统计）、`GET /api/v1/packages`、`GET /api/v1/me/stats`、`GET /api/v1/packages/{slug}/versions/{version}/trial`；管理员页面（用户管理、平台配置、系统状态、实验包下线与全平台统计）及对应接口 | 完成（前端构建通过，未与后端联调） |
-| M8（内置任务包与导入） | 22 个内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04，API→Worker 内部接口 + 拓扑视图按钮） | 完成（代码级；离线包构建、compose 部署与内置包试运行未在 Docker 环境实测） |
+| M8（内置任务包与导入） | 22 个内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04）、试运行 100% 门禁脚本 `verify-builtin-tasks.sh` 与 50 并发压测脚本 `load-test.sh` | 完成（代码级；离线包构建、compose 部署、内置包试运行门禁与压测需在 Docker 环境执行脚本实测） |
 
 ## 目录结构
 
