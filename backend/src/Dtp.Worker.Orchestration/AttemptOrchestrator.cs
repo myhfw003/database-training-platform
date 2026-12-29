@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Dtp.Shared.Internal;
+using Dtp.Worker.Orchestration.Evaluation;
 using Dtp.Worker.Executor;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -18,6 +19,7 @@ public sealed class AttemptOrchestrator(
     SandboxRegistry registry,
     WorkerStore store,
     InternalEventClient events,
+    Evaluator evaluator,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<AttemptOrchestrator> logger)
 {
@@ -34,7 +36,8 @@ public sealed class AttemptOrchestrator(
                 await HandleDestroyAsync(lease.AttemptId, ct);
                 break;
             case JobTypes.Evaluate:
-                logger.LogInformation("evaluate job for attempt {AttemptId} ignored in M2 (Evaluator 在 M3 接入)", lease.AttemptId);
+                var trigger = EvaluateQueuePayloadTrigger(lease.Payload);
+                await evaluator.EvaluateAsync(lease.AttemptId, trigger, ct);
                 break;
             default:
                 logger.LogWarning("unsupported job type {JobType} for attempt {AttemptId}", lease.JobType, lease.AttemptId);
@@ -246,6 +249,18 @@ public sealed class AttemptOrchestrator(
             }
         }
         throw new TimeoutException($"数据库在 {_sandbox.ReadyProbeTimeoutSeconds} 秒内未就绪：{last?.GetBaseException().Message}");
+    }
+
+    private static string EvaluateQueuePayloadTrigger(JsonDocument payload)
+    {
+        if (payload.RootElement.ValueKind == JsonValueKind.Object
+            && payload.RootElement.TryGetProperty("trigger", out var t)
+            && t.ValueKind == JsonValueKind.String)
+        {
+            var value = t.GetString();
+            if (value is "initial" or "operation" or "periodic" or "manual") return value;
+        }
+        return "operation";
     }
 
     private static string? ReadString(JsonElement root, string obj, string prop)

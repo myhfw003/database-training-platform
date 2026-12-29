@@ -24,6 +24,10 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
     public DbSet<AttemptEvent> AttemptEvents => Set<AttemptEvent>();
     public DbSet<AttemptContainer> AttemptContainers => Set<AttemptContainer>();
     public DbSet<CheckpointProgress> CheckpointProgress => Set<CheckpointProgress>();
+    public DbSet<EvaluationRun> EvaluationRuns => Set<EvaluationRun>();
+    public DbSet<AttemptTruth> AttemptTruth => Set<AttemptTruth>();
+    public DbSet<HintUsage> HintUsages => Set<HintUsage>();
+    public DbSet<ErModel> ErModels => Set<ErModel>();
     public DbSet<OperationAudit> OperationAudit => Set<OperationAudit>();
     public DbSet<PlatformEvent> PlatformEvents => Set<PlatformEvent>();
 
@@ -34,6 +38,7 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
         modelBuilder.HasPostgresEnum<JobType>(name: "job_type", nameTranslator: EnumNameTranslator);
         modelBuilder.HasPostgresEnum<JobStatus>(name: "job_status", nameTranslator: EnumNameTranslator);
         modelBuilder.HasPostgresEnum<CheckStatus>(name: "check_status", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<EvalTrigger>(name: "eval_trigger", nameTranslator: EnumNameTranslator);
         modelBuilder.HasPostgresEnum<AuditSource>(name: "audit_source", nameTranslator: EnumNameTranslator);
         modelBuilder.HasPostgresEnum<ContainerRole>(name: "container_role", nameTranslator: EnumNameTranslator);
 
@@ -57,6 +62,10 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
         ConfigureAttemptEvents(modelBuilder);
         ConfigureAttemptContainers(modelBuilder);
         ConfigureCheckpointProgress(modelBuilder);
+        ConfigureEvaluationRuns(modelBuilder);
+        ConfigureAttemptTruth(modelBuilder);
+        ConfigureHintUsages(modelBuilder);
+        ConfigureErModels(modelBuilder);
         ConfigureOperationAudit(modelBuilder);
         ConfigurePlatformEvents(modelBuilder);
     }
@@ -359,6 +368,73 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
         });
     }
 
+    private static void ConfigureEvaluationRuns(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<EvaluationRun>(e =>
+        {
+            e.ToTable("evaluation_runs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.Trigger).HasColumnName("trigger").HasColumnType("eval_trigger");
+            e.Property(x => x.StartedAt).HasColumnName("started_at");
+            e.Property(x => x.FinishedAt).HasColumnName("finished_at");
+            e.Property(x => x.DurationMs).HasColumnName("duration_ms");
+            e.Property(x => x.CompletionAfter).HasColumnName("completion_after").HasPrecision(5, 1);
+            e.Property(x => x.ChangedCount).HasColumnName("changed_count");
+            e.Property(x => x.Partial).HasColumnName("partial");
+            e.Property(x => x.Error).HasColumnName("error");
+            e.HasIndex(x => new { x.AttemptId, x.Seq }).IsUnique().HasDatabaseName("ux_evaluation_runs_attempt_seq");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureAttemptTruth(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AttemptTruth>(e =>
+        {
+            e.ToTable("attempt_truth");
+            e.HasKey(x => x.AttemptId);
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id").ValueGeneratedNever();
+            e.Property(x => x.Values).HasColumnName("values").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasOne<Attempt>().WithOne().HasForeignKey<AttemptTruth>(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+            e.ToTable(t => t.HasCheckConstraint("ck_attempt_truth_values_jsonb", "jsonb_typeof(values) = 'object'"));
+        });
+    }
+
+    private static void ConfigureHintUsages(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<HintUsage>(e =>
+        {
+            e.ToTable("hint_usages");
+            e.HasKey(x => new { x.AttemptId, x.CheckpointId });
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.CheckpointId).HasColumnName("checkpoint_id");
+            e.Property(x => x.UsedAt).HasColumnName("used_at");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureErModels(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ErModel>(e =>
+        {
+            e.ToTable("er_models");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.Version).HasColumnName("version");
+            e.Property(x => x.Model).HasColumnName("model").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.IsFrozen).HasColumnName("is_frozen").HasDefaultValue(false);
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasIndex(x => new { x.AttemptId, x.Version }).IsUnique().HasDatabaseName("ux_er_models_attempt_version");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+            e.ToTable(t => t.HasCheckConstraint("ck_er_models_model_jsonb", "jsonb_typeof(model) = 'object'"));
+        });
+    }
+
     private static void ConfigureOperationAudit(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<OperationAudit>(e =>
@@ -414,6 +490,7 @@ public static class DtpNpgsqlExtensions
             .MapEnum<JobType>("job_type", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<JobStatus>("job_status", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<CheckStatus>("check_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<EvalTrigger>("eval_trigger", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<AuditSource>("audit_source", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<ContainerRole>("container_role", nameTranslator: DtpDbContext.EnumNameTranslator));
         return builder;
@@ -428,6 +505,7 @@ public static class DtpNpgsqlExtensions
             .MapEnum<JobType>("job_type", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<JobStatus>("job_status", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<CheckStatus>("check_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<EvalTrigger>("eval_trigger", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<AuditSource>("audit_source", nameTranslator: DtpDbContext.EnumNameTranslator)
             .MapEnum<ContainerRole>("container_role", nameTranslator: DtpDbContext.EnumNameTranslator));
         return builder;

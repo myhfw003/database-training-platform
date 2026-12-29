@@ -46,6 +46,14 @@ public enum CheckStatus
     Error,
 }
 
+public enum EvalTrigger
+{
+    Initial,
+    Operation,
+    Periodic,
+    Manual,
+}
+
 public enum AuditSource
 {
     SqlWorkbench,

@@ -6,6 +6,7 @@ using Dtp.Api.Data;
 using Dtp.Api.Data.Entities;
 using Dtp.Api.Realtime;
 using Dtp.Shared.Internal;
+using Dtp.Shared.Tasks;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dtp.Api.Attempts;
@@ -91,6 +92,7 @@ public static class AttemptEndpoints
         // 32 位无符号种子
         seed &= 0xFFFFFFFFL;
         var timeoutSeconds = ManifestSettings.DefaultIdleTimeoutSeconds(version);
+        var derivedParams = ParamDeriver.Derive(manifest, (uint)seed);
 
         var attempt = new Attempt
         {
@@ -98,7 +100,7 @@ public static class AttemptEndpoints
             TaskVersionId = version.Id,
             Status = AttemptStatus.Queued,
             Seed = seed,
-            DerivedParams = JsonDocument.Parse("{}"),
+            DerivedParams = JsonDocument.Parse(derivedParams.ToJsonString()),
             IsTrialRun = false,
             EvaluationDirty = false,
             Completion = 0m,
@@ -368,9 +370,9 @@ public static class AttemptEndpoints
         attempt.LastActivityAt = DateTimeOffset.UtcNow;
         attempt.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
-
         if (statusCode == StatusCodes.Status200OK)
         {
+            await EvaluateQueue.EnqueueAsync(db, attempt.Id, EvalTrigger.Operation, DateTimeOffset.UtcNow, ctx.RequestAborted);
             return Results.Content(body, "application/json; charset=utf-8");
         }
         try

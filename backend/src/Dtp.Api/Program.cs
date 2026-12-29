@@ -193,7 +193,9 @@ app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapAdminEndpoints();
 app.MapAttemptEndpoints();
+app.MapAttemptProgressEndpoints();
 app.MapInternalEndpoints();
+app.MapInternalProgressEndpoints();
 app.MapHub<AttemptsHub>("/hubs/attempts");
 
 app.Run();

@@ -1,0 +1,35 @@
+using System.Text.Json;
+
+namespace Dtp.Api.Attempts;
+
+public sealed record ManifestCheckpoint(string Id, string Title, decimal Weight, string? Hint, string? Stage);
+
+/// <summary>从 task_versions.manifest 读取检查点声明（内部使用：含 hint；对用户返回前必须裁剪）。</summary>
+public static class ManifestCheckpointReader
+{
+    public static List<ManifestCheckpoint> Read(JsonElement manifest)
+    {
+        var list = new List<ManifestCheckpoint>();
+        if (manifest.ValueKind != JsonValueKind.Object
+            || !manifest.TryGetProperty("checkpoints", out var cps)
+            || cps.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+        foreach (var cp in cps.EnumerateArray())
+        {
+            if (cp.ValueKind != JsonValueKind.Object) continue;
+            var id = Str(cp, "id");
+            if (string.IsNullOrEmpty(id)) continue;
+            var title = Str(cp, "title") ?? id;
+            var weight = cp.TryGetProperty("weight", out var w) && w.ValueKind == JsonValueKind.Number ? w.GetDecimal() : 0m;
+            var hint = Str(cp, "hint");
+            if (string.IsNullOrWhiteSpace(hint)) hint = null;
+            list.Add(new ManifestCheckpoint(id, title, weight, hint, Str(cp, "stage")));
+        }
+        return list;
+    }
+
+    private static string? Str(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}

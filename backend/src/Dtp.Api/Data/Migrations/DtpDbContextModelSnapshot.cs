@@ -25,6 +25,7 @@ namespace Dtp.Api.Data.Migrations
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "audit_source", new[] { "sql_workbench", "terminal", "generator", "evaluator", "platform" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "check_status", new[] { "met", "unmet", "error" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "container_role", new[] { "primary", "master", "replica", "source", "target", "standby" });
+            NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "eval_trigger", new[] { "initial", "operation", "periodic", "manual" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "job_status", new[] { "pending", "leased", "done", "failed", "cancelled" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "job_type", new[] { "provision", "evaluate", "destroy", "rebuild_replica" });
             NpgsqlModelBuilderExtensions.HasPostgresEnum(modelBuilder, "task_state", new[] { "draft", "validating", "trial", "published", "deprecated" });
@@ -335,6 +336,29 @@ namespace Dtp.Api.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Dtp.Api.Data.Entities.AttemptTruth", b =>
+                {
+                    b.Property<long>("AttemptId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<JsonDocument>("Values")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("values");
+
+                    b.HasKey("AttemptId");
+
+                    b.ToTable("attempt_truth", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_attempt_truth_values_jsonb", "jsonb_typeof(values) = 'object'");
+                        });
+                });
+
             modelBuilder.Entity("Dtp.Api.Data.Entities.CheckpointProgress", b =>
                 {
                     b.Property<long>("AttemptId")
@@ -396,6 +420,109 @@ namespace Dtp.Api.Data.Migrations
                         .HasDatabaseName("ix_checkpoint_progress_attempt_seq");
 
                     b.ToTable("checkpoint_progress", (string)null);
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.ErModel", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AttemptId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsFrozen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_frozen");
+
+                    b.Property<JsonDocument>("Model")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("model");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("ux_er_models_attempt_version");
+
+                    b.ToTable("er_models", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_er_models_model_jsonb", "jsonb_typeof(model) = 'object'");
+                        });
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.EvaluationRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AttemptId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<int>("ChangedCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("changed_count");
+
+                    b.Property<decimal>("CompletionAfter")
+                        .HasPrecision(5, 1)
+                        .HasColumnType("numeric(5,1)")
+                        .HasColumnName("completion_after");
+
+                    b.Property<int>("DurationMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("duration_ms");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text")
+                        .HasColumnName("error");
+
+                    b.Property<DateTimeOffset>("FinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("finished_at");
+
+                    b.Property<bool>("Partial")
+                        .HasColumnType("boolean")
+                        .HasColumnName("partial");
+
+                    b.Property<int>("Seq")
+                        .HasColumnType("integer")
+                        .HasColumnName("seq");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("started_at");
+
+                    b.Property<EvalTrigger>("Trigger")
+                        .HasColumnType("eval_trigger")
+                        .HasColumnName("trigger");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId", "Seq")
+                        .IsUnique()
+                        .HasDatabaseName("ux_evaluation_runs_attempt_seq");
+
+                    b.ToTable("evaluation_runs", (string)null);
                 });
 
             modelBuilder.Entity("Dtp.Api.Data.Entities.FaultCase", b =>
@@ -519,6 +646,25 @@ namespace Dtp.Api.Data.Migrations
 
                             t.HasCheckConstraint("ck_fault_catalog_params_schema_jsonb", "jsonb_typeof(params_schema) = 'object'");
                         });
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.HintUsage", b =>
+                {
+                    b.Property<long>("AttemptId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<string>("CheckpointId")
+                        .HasColumnType("text")
+                        .HasColumnName("checkpoint_id");
+
+                    b.Property<DateTimeOffset>("UsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("used_at");
+
+                    b.HasKey("AttemptId", "CheckpointId");
+
+                    b.ToTable("hint_usages", (string)null);
                 });
 
             modelBuilder.Entity("Dtp.Api.Data.Entities.OperationAudit", b =>
@@ -993,7 +1139,34 @@ namespace Dtp.Api.Data.Migrations
                     b.Navigation("Attempt");
                 });
 
+            modelBuilder.Entity("Dtp.Api.Data.Entities.AttemptTruth", b =>
+                {
+                    b.HasOne("Dtp.Api.Data.Entities.Attempt", null)
+                        .WithOne()
+                        .HasForeignKey("Dtp.Api.Data.Entities.AttemptTruth", "AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Dtp.Api.Data.Entities.CheckpointProgress", b =>
+                {
+                    b.HasOne("Dtp.Api.Data.Entities.Attempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.ErModel", b =>
+                {
+                    b.HasOne("Dtp.Api.Data.Entities.Attempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.EvaluationRun", b =>
                 {
                     b.HasOne("Dtp.Api.Data.Entities.Attempt", null)
                         .WithMany()
@@ -1018,6 +1191,15 @@ namespace Dtp.Api.Data.Migrations
                     b.Navigation("Fault");
 
                     b.Navigation("Task");
+                });
+
+            modelBuilder.Entity("Dtp.Api.Data.Entities.HintUsage", b =>
+                {
+                    b.HasOne("Dtp.Api.Data.Entities.Attempt", null)
+                        .WithMany()
+                        .HasForeignKey("AttemptId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Dtp.Api.Data.Entities.OperationAudit", b =>

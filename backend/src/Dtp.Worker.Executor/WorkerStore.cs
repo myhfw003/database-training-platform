@@ -251,6 +251,286 @@ public sealed class WorkerStore
         return (text[..headChars] + "\n…[截断]…\n" + text[^tailChars..], true);
     }
 
+    // ---- Evaluation（M3）----
+
+    public sealed record EvaluationState(
+        string Status, long UserId, string ManifestJson, string DerivedParamsJson, decimal HintPenalty,
+        string TruthJson, decimal Completion, bool EvaluationDirty);
+
+    public async Task<EvaluationState?> GetEvaluationStateAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT a.status::text, a.user_id, tv.manifest::text, a.derived_params::text, a.hint_penalty,
+                   COALESCE(t.values::text, '{}'), a.completion, a.evaluation_dirty
+            FROM attempts a
+            JOIN task_versions tv ON tv.id = a.task_version_id
+            LEFT JOIN attempt_truth t ON t.attempt_id = a.id
+            WHERE a.id = @id
+            """, conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return null;
+        return new EvaluationState(
+            r.GetString(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetDecimal(4),
+            r.GetString(5), r.GetDecimal(6), r.GetBoolean(7));
+    }
+
+    public sealed record CheckpointRow(string Status, string? Detail, string? ActualJson, bool Truncated);
+
+    public async Task<Dictionary<string, CheckpointRow>> GetCheckpointRowsAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT checkpoint_id, status::text, detail, actual::text, truncated
+            FROM checkpoint_progress WHERE attempt_id = @id
+            """, conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        var map = new Dictionary<string, CheckpointRow>(StringComparer.Ordinal);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            map[r.GetString(0)] = new CheckpointRow(
+                r.GetString(1),
+                r.IsDBNull(2) ? null : r.GetString(2),
+                r.IsDBNull(3) ? null : r.GetString(3),
+                r.GetBoolean(4));
+        }
+        return map;
+    }
+
+    public async Task<HashSet<string>> GetHintUsedIdsAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("SELECT checkpoint_id FROM hint_usages WHERE attempt_id = @id", conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct)) set.Add(r.GetString(0));
+        return set;
+    }
+
+    public sealed record CheckpointWrite(
+        string CheckpointId, int Seq, string Status, decimal Weight, decimal Contribution,
+        string? Detail, string? ActualJson, int DurationMs, bool Truncated, bool HintUsed, string? PreviousStatus);
+
+    /// <summary>
+    /// 保存一次判定：evaluation_runs、checkpoint_progress（失败不覆盖由调用方过滤）、attempts.completion，
+    /// 100% 时 Active→Completed 并入队 destroy（06 §3.4、§2.2）。
+    /// </summary>
+    public sealed record SaveEvaluationResult(int Seq, bool CompletedNow);
+
+    public async Task<SaveEvaluationResult> SaveEvaluationAsync(
+        long attemptId, string trigger, DateTimeOffset startedAt, DateTimeOffset finishedAt, decimal completion,
+        bool partial, string? error, IReadOnlyList<CheckpointWrite> writes, CancellationToken ct)
+    {
+        var completedNow = false;
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        int seq;
+        await using (var run = new NpgsqlCommand("""
+            INSERT INTO evaluation_runs (attempt_id, seq, trigger, started_at, finished_at, duration_ms, completion_after, changed_count, partial, error)
+            VALUES (@attemptId,
+                    COALESCE((SELECT MAX(seq) FROM evaluation_runs WHERE attempt_id = @attemptId), 0) + 1,
+                    @trigger::eval_trigger, @startedAt, @finishedAt, @durationMs, @completion, @changed, @partial, @error)
+            RETURNING seq
+            """, conn, tx))
+        {
+            run.Parameters.AddWithValue("attemptId", attemptId);
+            run.Parameters.AddWithValue("trigger", trigger);
+            run.Parameters.AddWithValue("startedAt", startedAt);
+            run.Parameters.AddWithValue("finishedAt", finishedAt);
+            run.Parameters.AddWithValue("durationMs", (int)(finishedAt - startedAt).TotalMilliseconds);
+            run.Parameters.AddWithValue("completion", completion);
+            run.Parameters.AddWithValue("changed", writes.Count(w => w.PreviousStatus != w.Status));
+            run.Parameters.AddWithValue("partial", partial);
+            run.Parameters.AddWithValue("error", (object?)error ?? DBNull.Value);
+            seq = (int)(await run.ExecuteScalarAsync(ct))!;
+        }
+
+        foreach (var w in writes)
+        {
+            await using var upsert = new NpgsqlCommand("""
+                INSERT INTO checkpoint_progress
+                    (attempt_id, checkpoint_id, seq, status, weight, hint_used, contribution, actual, detail, duration_ms, truncated, eval_seq, evaluated_at)
+                VALUES (@attemptId, @checkpointId, @seq, @status::check_status, @weight, @hintUsed, @contribution,
+                        CASE WHEN @actual IS NULL THEN NULL ELSE @actual::jsonb END, @detail, @durationMs, @truncated, @evalSeq, @evaluatedAt)
+                ON CONFLICT (attempt_id, checkpoint_id) DO UPDATE SET
+                    seq = EXCLUDED.seq,
+                    status = EXCLUDED.status,
+                    weight = EXCLUDED.weight,
+                    hint_used = checkpoint_progress.hint_used OR EXCLUDED.hint_used,
+                    contribution = EXCLUDED.contribution,
+                    actual = EXCLUDED.actual,
+                    detail = EXCLUDED.detail,
+                    duration_ms = EXCLUDED.duration_ms,
+                    truncated = EXCLUDED.truncated,
+                    eval_seq = EXCLUDED.eval_seq,
+                    evaluated_at = EXCLUDED.evaluated_at
+                """, conn, tx);
+            upsert.Parameters.AddWithValue("attemptId", attemptId);
+            upsert.Parameters.AddWithValue("checkpointId", w.CheckpointId);
+            upsert.Parameters.AddWithValue("seq", w.Seq);
+            upsert.Parameters.AddWithValue("status", w.Status);
+            upsert.Parameters.AddWithValue("weight", w.Weight);
+            upsert.Parameters.AddWithValue("hintUsed", w.HintUsed);
+            upsert.Parameters.AddWithValue("contribution", w.Contribution);
+            upsert.Parameters.AddWithValue("actual", (object?)w.ActualJson ?? DBNull.Value);
+            upsert.Parameters.AddWithValue("detail", (object?)w.Detail ?? DBNull.Value);
+            upsert.Parameters.AddWithValue("durationMs", w.DurationMs);
+            upsert.Parameters.AddWithValue("truncated", w.Truncated);
+            upsert.Parameters.AddWithValue("evalSeq", seq);
+            upsert.Parameters.AddWithValue("evaluatedAt", finishedAt);
+            await upsert.ExecuteNonQueryAsync(ct);
+        }
+
+        if (completion >= 100m)
+        {
+            await using var complete = new NpgsqlCommand("""
+                UPDATE attempts
+                SET completion = 100, completion_updated_at = @now, updated_at = @now,
+                    status = CASE WHEN status = 'active'::attempt_status THEN 'completed'::attempt_status ELSE status END,
+                    completed_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE completed_at END,
+                    finished_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE finished_at END,
+                    grace_until_at = CASE WHEN status = 'active'::attempt_status THEN @now + interval '10 minutes' ELSE grace_until_at END,
+                    deadline_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE deadline_at END,
+                    end_reason = CASE WHEN status = 'active'::attempt_status THEN 'completed_100' ELSE end_reason END
+                WHERE id = @id AND status IN ('active'::attempt_status, 'completed'::attempt_status)
+                """, conn, tx);
+            complete.Parameters.AddWithValue("id", attemptId);
+            complete.Parameters.AddWithValue("now", finishedAt);
+            completedNow = await complete.ExecuteNonQueryAsync(ct) > 0;
+            await using (var checkStatus = new NpgsqlCommand("SELECT status::text FROM attempts WHERE id = @id", conn, tx))
+            {
+                checkStatus.Parameters.AddWithValue("id", attemptId);
+                completedNow = (string?)await checkStatus.ExecuteScalarAsync(ct) == "completed";
+            }
+            if (completedNow)
+            {
+                // 是否刚刚发生 active→completed（避免重复写事件/入队）
+                await using var wasActive = new NpgsqlCommand("""
+                    SELECT EXISTS(SELECT 1 FROM attempt_events WHERE attempt_id = @id AND to_status = 'completed'::attempt_status)
+                    """, conn, tx);
+                wasActive.Parameters.AddWithValue("id", attemptId);
+                var alreadyCompleted = (bool)(await wasActive.ExecuteScalarAsync(ct))!;
+                if (!alreadyCompleted)
+                {
+                    await using var ev = new NpgsqlCommand("""
+                        INSERT INTO attempt_events (attempt_id, occurred_at, from_status, to_status, actor, reason)
+                        VALUES (@id, @now, 'active'::attempt_status, 'completed'::attempt_status, 'evaluator', 'completed_100');
+                        INSERT INTO attempt_jobs (attempt_id, job_type, payload, status, priority, attempt_count, max_attempts, available_at, created_at)
+                        SELECT @id, 'destroy'::job_type, '{"reason":"completed_100"}'::jsonb, 'pending'::job_status, 200, 0, 3, @now, @now
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM attempt_jobs j WHERE j.attempt_id = @id AND j.job_type = 'destroy' AND j.status IN ('pending','leased'));
+                        """, conn, tx);
+                    ev.Parameters.AddWithValue("id", attemptId);
+                    ev.Parameters.AddWithValue("now", finishedAt);
+                    await ev.ExecuteNonQueryAsync(ct);
+                }
+                else
+                {
+                    completedNow = false;
+                }
+            }
+        }
+        else
+        {
+            await using var upd = new NpgsqlCommand("""
+                UPDATE attempts SET completion = @completion, completion_updated_at = @now, updated_at = @now
+                WHERE id = @id AND status NOT IN ('completed'::attempt_status)
+                """, conn, tx);
+            upd.Parameters.AddWithValue("id", attemptId);
+            upd.Parameters.AddWithValue("completion", completion);
+            upd.Parameters.AddWithValue("now", finishedAt);
+            await upd.ExecuteNonQueryAsync(ct);
+            completedNow = false;
+        }
+
+        await using (var trim = new NpgsqlCommand("""
+            DELETE FROM evaluation_runs
+            WHERE attempt_id = @attemptId AND seq <= (SELECT COALESCE(MAX(seq), 0) - 200 FROM evaluation_runs WHERE attempt_id = @attemptId)
+            """, conn, tx))
+        {
+            trim.Parameters.AddWithValue("attemptId", attemptId);
+            await trim.ExecuteNonQueryAsync(ct);
+        }
+
+        await tx.CommitAsync(ct);
+        return new SaveEvaluationResult(seq, completedNow);
+    }
+
+    /// <summary>判定结束后复查 evaluation_dirty：如为 true 则清零并确保存在 pending evaluate 作业。</summary>
+    public async Task<bool> ResetDirtyAndRequeueAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        bool dirty;
+        string? status;
+        await using (var select = new NpgsqlCommand("SELECT evaluation_dirty, status::text FROM attempts WHERE id = @id FOR UPDATE", conn, tx))
+        {
+            select.Parameters.AddWithValue("id", attemptId);
+            await using var r = await select.ExecuteReaderAsync(ct);
+            if (!await r.ReadAsync(ct))
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+            dirty = r.GetBoolean(0);
+            status = r.GetString(1);
+        }
+        if (!dirty || status is not ("ready" or "active"))
+        {
+            if (dirty)
+            {
+                await using var reset = new NpgsqlCommand("UPDATE attempts SET evaluation_dirty = false WHERE id = @id", conn, tx);
+                reset.Parameters.AddWithValue("id", attemptId);
+                await reset.ExecuteNonQueryAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+            return false;
+        }
+        await using (var reset = new NpgsqlCommand("UPDATE attempts SET evaluation_dirty = false WHERE id = @id", conn, tx))
+        {
+            reset.Parameters.AddWithValue("id", attemptId);
+            await reset.ExecuteNonQueryAsync(ct);
+        }
+        await using (var job = new NpgsqlCommand("""
+            INSERT INTO attempt_jobs (attempt_id, job_type, payload, status, priority, attempt_count, max_attempts, available_at, created_at)
+            SELECT @id, 'evaluate'::job_type, '{"trigger":"operation"}'::jsonb, 'pending'::job_status, 50, 0, 3, now(), now()
+            WHERE NOT EXISTS (SELECT 1 FROM attempt_jobs j WHERE j.attempt_id = @id AND j.job_type = 'evaluate' AND j.status IN ('pending','leased'))
+            """, conn, tx))
+        {
+            job.Parameters.AddWithValue("id", attemptId);
+            await job.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>周期判定（06 §2.1）：对进行中的尝试补齐 pending evaluate（15 秒周期由调用方控制）。</summary>
+    public async Task<int> EnqueuePeriodicEvaluatesAsync(CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            INSERT INTO attempt_jobs (attempt_id, job_type, payload, status, priority, attempt_count, max_attempts, available_at, created_at)
+            SELECT a.id, 'evaluate'::job_type, '{"trigger":"periodic"}'::jsonb, 'pending'::job_status, 50, 0, 3, now(), now()
+            FROM attempts a
+            WHERE a.status = 'active'::attempt_status
+              AND a.completion < 100
+              AND NOT EXISTS (
+                  SELECT 1 FROM attempt_jobs j
+                  WHERE j.attempt_id = a.id AND j.job_type = 'evaluate' AND j.status IN ('pending','leased'))
+            """, conn);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     // ---- Reaper 辅助 ----
 
     public async Task<IReadOnlyList<AttemptStatusRow>> GetAttemptsByStatusAsync(string[] statuses, CancellationToken ct)
@@ -291,6 +571,17 @@ public sealed class WorkerStore
             result.Add((r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetFieldValue<DateTimeOffset>(3)));
         }
         return result;
+    }
+
+    public async Task<string?> GetLatestErModelJsonAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT model::text FROM er_models WHERE attempt_id = @id ORDER BY version DESC LIMIT 1
+            """, conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        return (string?)await cmd.ExecuteScalarAsync(ct);
     }
 
     public async Task MarkContainersRemovedAsync(long attemptId, CancellationToken ct)

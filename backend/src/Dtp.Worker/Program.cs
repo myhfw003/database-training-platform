@@ -4,6 +4,7 @@ using Dtp.Shared.Health;
 using Dtp.Shared.Internal;
 using Dtp.Worker.Executor;
 using Dtp.Worker.Orchestration;
+using Dtp.Worker.Orchestration.Evaluation;
 using Dtp.Worker.Sql;
 using Dtp.Worker.Terminal;
 using Npgsql;
@@ -57,13 +58,27 @@ builder.Services.AddSingleton(internalKeys);
 builder.Services.AddSingleton(new WorkerStore(metadataCs));
 builder.Services.AddSingleton<SandboxRegistry>();
 builder.Services.AddSingleton<DockerSandboxClient>();
+builder.Services.AddSingleton<SandboxDbClient>();
+var evaluatorOptions = new EvaluatorOptions
+{
+    AllowCustomCheck = bool.TryParse(builder.Configuration["Security:AllowCustomCheck"], out var allowCustom) && allowCustom,
+    TotalBudgetSeconds = int.TryParse(builder.Configuration["Evaluator:TotalBudgetSeconds"], out var budget) ? budget : 60,
+};
+builder.Services.AddSingleton(evaluatorOptions);
 builder.Services.AddSingleton(new TerminalTicketService(ticketKey!));
 builder.Services.AddHttpClient<InternalEventClient>(http =>
 {
     http.BaseAddress = new Uri(orchestrationOptions.ApiBaseUrl);
     http.Timeout = TimeSpan.FromSeconds(10);
 });
+builder.Services.AddHttpClient<InternalProgressClient>(http =>
+{
+    http.BaseAddress = new Uri(orchestrationOptions.ApiBaseUrl);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddSingleton<Evaluator>();
 builder.Services.AddSingleton<AttemptOrchestrator>();
+builder.Services.AddHostedService<PeriodicEvaluator>();
 builder.Services.AddHostedService<JobPoller>();
 builder.Services.AddHostedService<Reaper>();
 builder.Services.AddHostedService<HeartbeatWorker>();
