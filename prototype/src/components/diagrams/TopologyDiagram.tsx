@@ -79,7 +79,7 @@ export default function TopologyDiagram({
         </defs>
         <rect x="0" y="0" width="640" height={h} fill="transparent" />
 
-        {/* 学生会话 */}
+        {/* 用户会话 */}
         <g>
           <rect x="24" y={h / 2 - 46} width="128" height="92" rx="12" fill="#0f1d38" stroke="#27426d" />
           <rect x="24" y={h / 2 - 46} width="128" height="24" rx="12" fill="#152b4d" />

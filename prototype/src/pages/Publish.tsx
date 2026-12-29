@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Space, Statistic, Table, Tag, Typography, Upload, message } from 'antd';
+import { Alert, App, Button, Space, Statistic, Table, Tag, Typography, Upload } from 'antd';
 import { CloudUploadOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { PageTitle } from '../components/Layout';
 
@@ -20,6 +20,7 @@ const packages: MyPackage[] = [
 ];
 
 export default function Publish() {
+  const { message } = App.useApp();
   const [file, setFile] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [trialed, setTrialed] = useState(false);

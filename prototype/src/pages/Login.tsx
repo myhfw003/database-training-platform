@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Form, Input, Segmented, message } from 'antd';
+import { App, Button, Form, Input, Segmented } from 'antd';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../auth';
@@ -9,6 +9,7 @@ type Mode = '登录' | '注册';
 
 export default function Login() {
   const navigate = useNavigate();
+  const { message } = App.useApp();
   const [mode, setMode] = useState<Mode>('登录');
   const [form] = Form.useForm<{ username: string; password: string; confirm?: string }>();
 

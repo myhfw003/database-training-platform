@@ -29,7 +29,7 @@ export default function HeroDiagram() {
       <rect x="0" y="0" width="580" height="340" rx="18" fill="none" stroke="#1f3354" strokeWidth="1.2" />
       <circle cx="300" cy="170" r="150" fill="url(#hero-glow)" />
 
-      {/* 学生端窗口 */}
+      {/* 用户会话窗口 */}
       <g>
         <rect x="22" y="96" width="140" height="112" rx="10" fill="url(#hero-panel)" stroke="#27426d" />
         <rect x="22" y="96" width="140" height="22" rx="10" fill="#152b4d" />
@@ -97,7 +97,7 @@ export default function HeroDiagram() {
 
         <rect x="418" y="158" width="140" height="86" rx="10" fill="url(#hero-panel)" stroke="#27426d" />
         <text x="432" y="180" fill="#9fb8dd" fontSize="11">
-          提交校验
+          实时校验
         </text>
         <circle cx="438" cy="200" r="6" fill="none" stroke="#34d399" strokeWidth="1.6" />
         <path d="M435 200l2.2 2.2 4-4.4" fill="none" stroke="#34d399" strokeWidth="1.6" />

@@ -9,7 +9,7 @@ import {
   Spin,
   Tabs,
   Typography,
-  message,
+  App,
 } from 'antd';
 import { ApiOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -97,6 +97,7 @@ function CountdownRing({ remaining, total }: { remaining: number; total: number 
 export default function Attempt() {
   const { attemptId } = useParams();
   const navigate = useNavigate();
+  const { modal: appModal, message } = App.useApp();
   const labId = sessionStorage.getItem('dtp_current_lab') || DEMO_LAB_ID;
   const lab = findLab(labId) ?? findLab(DEMO_LAB_ID)!;
   const isDemo = labId === DEMO_LAB_ID;
@@ -223,7 +224,7 @@ export default function Attempt() {
 
   const useHint = (cp: ProgressItem) => {
     if (session.hintUsed[cp.id]) return;
-    Modal.confirm({
+    appModal.confirm({
       title: '查看提示',
       content: `使用提示后，该检查点即使达成也只按 50% 权重计入完成度；若它已经达成，完成度会随之下降。确认查看？`,
       okText: '查看提示',
@@ -239,7 +240,7 @@ export default function Attempt() {
   };
 
   const endAttempt = () => {
-    Modal.confirm({
+    appModal.confirm({
       title: '结束本次尝试',
       content: `当前完成度 ${completion}%。结束后将按此记录，之后可以重新开始新的尝试。`,
       okText: '结束并记录',

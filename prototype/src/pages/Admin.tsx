@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Button, Form, InputNumber, Space, Switch, Table, Tag, message } from 'antd';
+import { App, Button, Form, InputNumber, Space, Switch, Table, Tag } from 'antd';
 import { adminUsers, type UserRow } from '../mocks/data';
 import { PageTitle } from '../components/Layout';
 
 export default function Admin() {
+  const { message } = App.useApp();
   const [users, setUsers] = useState<UserRow[]>(adminUsers);
   const [form] = Form.useForm<{ concurrency: number; customCheck: boolean }>();
 

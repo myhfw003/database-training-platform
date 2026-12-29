@@ -36,7 +36,7 @@ export default function BackupFlow({ file }: { file: TerminalFile }) {
         {arrow('mysqldump')}
         {box('逻辑备份文件', file.path, '#38bdf8')}
         {arrow('已保存')}
-        {box('提交时归档', `${file.size} · 记入清单`, '#34d399')}
+        {box('完成时归档', `${file.size} · 记入清单`, '#34d399')}
       </div>
       <div className="muted" style={{ fontSize: 12, marginTop: 10, lineHeight: 1.7 }}>
         逻辑备份是一组可重放的 SQL 语句。还原时注意：备份里是否包含 DROP TABLE、备份时的表结构与当前是否一致。

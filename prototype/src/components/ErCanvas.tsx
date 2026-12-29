@@ -10,7 +10,7 @@ import {
   type Edge,
   type Node,
 } from '@xyflow/react';
-import { Button, Card, Input, Modal, Radio, Space, Typography, message } from 'antd';
+import { App, Button, Card, Input, Modal, Radio, Space, Typography } from 'antd';
 import { ImportOutlined, PlusOutlined } from '@ant-design/icons';
 
 interface Attr {
@@ -88,6 +88,7 @@ function buildDdl(
 }
 
 export default function ErCanvas() {
+  const { message } = App.useApp();
   const [entities, setEntities] = useState(INITIAL_ENTITIES);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
     { id: 'e1', className: 'er-node', position: { x: 20, y: 60 }, data: { label: labelOf('customers', INITIAL_ENTITIES.e1.attrs) } },

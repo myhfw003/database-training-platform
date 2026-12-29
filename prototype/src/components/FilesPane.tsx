@@ -1,12 +1,13 @@
-import { Button, Space, Table, Typography, message } from 'antd';
+import { App, Button, Space, Table, Typography } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import type { TerminalFile } from '../mocks/data';
 
 export default function FilesPane({ files }: { files: TerminalFile[] }) {
+  const { message } = App.useApp();
   return (
     <div>
       <Typography.Paragraph type="secondary">
-        工作区位于容器 /workspace，备份与导出文件放在这里；提交评分时会记录文件清单与哈希。
+        工作区位于容器 /workspace，备份与导出文件放在这里；完成或结束时会记录文件清单与哈希。
       </Typography.Paragraph>
       <Table<TerminalFile>
         size="small"
