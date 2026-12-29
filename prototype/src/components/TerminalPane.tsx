@@ -5,10 +5,19 @@ import BackupFlow from './diagrams/BackupFlow';
 
 const PROMPT = '[student@dtp-primary /workspace]$ ';
 
-export default function TerminalPane({ onNewFile }: { onNewFile: (f: TerminalFile) => void }) {
+export default function TerminalPane({
+  restored,
+  onNewFile,
+  onOperation,
+}: {
+  restored: boolean;
+  onNewFile: (f: TerminalFile) => void;
+  onOperation: (cmd: string) => void;
+}) {
   const [lines, setLines] = useState<string[]>([
     'DTP toolbox 原型终端（输出为模拟结果）',
     '输入 help 查看可用命令；示例：mysqldump -u root -p app invoices > /workspace/backup/invoices.sql',
+    '还原示例：mysql -u root -p app < /workspace/backup/invoices.sql',
     '',
   ]);
   const [input, setInput] = useState('');
@@ -23,7 +32,8 @@ export default function TerminalPane({ onNewFile }: { onNewFile: (f: TerminalFil
     const cmd = input;
     setInput('');
     const next = [...lines, `${PROMPT}${cmd}`];
-    const { output, newFile } = runMockCommand(cmd);
+    const { output, newFile } = runMockCommand(cmd, restored);
+    onOperation(cmd);
     if (output) next.push(...output.split('\n'));
     setLines(next);
     if (newFile) {

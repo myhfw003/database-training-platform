@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react';
-import { Layout, Menu, Space, Typography, Button } from 'antd';
-import { BookOutlined, TeamOutlined, LogoutOutlined } from '@ant-design/icons';
+import { Layout, Menu, Space, Typography, Button, Tag } from 'antd';
+import {
+  AppstoreOutlined,
+  HistoryOutlined,
+  CloudUploadOutlined,
+  SettingOutlined,
+  LogoutOutlined,
+} from '@ant-design/icons';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { getUser, logout } from '../auth';
 
@@ -17,10 +23,24 @@ function BrandMark() {
   );
 }
 
+const NAV = [
+  { key: '/', icon: <AppstoreOutlined />, label: '场景广场' },
+  { key: '/me/records', icon: <HistoryOutlined />, label: '我的记录' },
+  { key: '/publish', icon: <CloudUploadOutlined />, label: '发布实验' },
+  { key: '/admin', icon: <SettingOutlined />, label: '管理' },
+];
+
 export default function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
-  const selected = location.pathname.startsWith('/teacher') ? '/teacher/grades' : '/courses';
+  const selected =
+    location.pathname.startsWith('/me') || location.pathname.startsWith('/workspace')
+      ? '/me/records'
+      : location.pathname.startsWith('/publish')
+        ? '/publish'
+        : location.pathname.startsWith('/admin')
+          ? '/admin'
+          : '/';
   const user = getUser() ?? '';
 
   return (
@@ -42,7 +62,7 @@ export default function AppLayout() {
           <div>
             <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: '0.02em' }}>数据库训练平台</div>
             <div className="mono" style={{ fontSize: 10.5, color: 'var(--dim)', marginTop: 2 }}>
-              DTP · 实训沙箱原型
+              DTP · 实操沙箱原型
             </div>
           </div>
         </div>
@@ -51,10 +71,7 @@ export default function AppLayout() {
           theme="dark"
           selectedKeys={[selected]}
           style={{ background: 'transparent', borderInlineEnd: 'none', padding: '0 10px' }}
-          items={[
-            { key: '/courses', icon: <BookOutlined />, label: '我的课程' },
-            { key: '/teacher/grades', icon: <TeamOutlined />, label: '教师成绩表' },
-          ]}
+          items={NAV}
           onClick={(e) => navigate(e.key)}
         />
         <div style={{ marginTop: 'auto', padding: 14, borderTop: '1px solid var(--line-soft)' }}>
@@ -77,7 +94,11 @@ export default function AppLayout() {
               </div>
               <div>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>{user}</div>
-                <div style={{ fontSize: 11, color: 'var(--dim)' }}>软件技术 2401</div>
+                <div style={{ fontSize: 11, color: 'var(--dim)' }}>
+                  <Tag style={{ marginInlineEnd: 0, fontSize: 10, lineHeight: '16px', paddingInline: 4 }} bordered={false}>
+                    注册用户
+                  </Tag>
+                </div>
               </div>
             </div>
             <Button
@@ -112,7 +133,11 @@ export function PageTitle({ title, sub, right }: { title: string; sub?: string; 
         <Typography.Title level={3} style={{ margin: 0, fontSize: 22, letterSpacing: '0.01em' }}>
           {title}
         </Typography.Title>
-        {sub && <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>{sub}</div>}
+        {sub && (
+          <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+            {sub}
+          </div>
+        )}
       </div>
       {right}
     </div>

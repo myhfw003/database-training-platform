@@ -3,10 +3,11 @@ import { Button, Modal, Space, Steps, Tag, Typography } from 'antd';
 import { ArrowLeftOutlined, PlayCircleFilled } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  checkpointsOfT2,
-  findTask,
+  findLab,
+  getCheckpoints,
   MODULES,
-  scenarioStepsT2,
+  myRecords,
+  scenarioStepsFor,
 } from '../mocks/data';
 import ModuleGlyph from '../components/diagrams/ModuleGlyph';
 import ScenarioFlow from '../components/diagrams/ScenarioFlow';
@@ -14,10 +15,10 @@ import TopologyDiagram from '../components/diagrams/TopologyDiagram';
 
 type Phase = 'queue' | 'provisioning' | 'done';
 
-export default function TaskDetail() {
-  const { taskId } = useParams();
+export default function LabDetail() {
+  const { slug } = useParams();
   const navigate = useNavigate();
-  const task = taskId ? findTask(taskId) : undefined;
+  const lab = slug ? findLab(slug) : undefined;
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>('queue');
 
@@ -26,30 +27,36 @@ export default function TaskDetail() {
     const t1 = window.setTimeout(() => setPhase('provisioning'), 1500);
     const t2 = window.setTimeout(() => {
       setPhase('done');
-      navigate('/attempts/128');
+      if (lab) sessionStorage.setItem('dtp_current_lab', lab.id);
+      navigate('/workspace/128');
     }, 3200);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [open, navigate]);
+  }, [open, navigate, lab]);
 
-  if (!task) {
-    return <div className="muted">未找到任务</div>;
+  if (!lab) {
+    return <div className="muted">未找到实验</div>;
   }
 
-  const mod = MODULES[task.module];
-  const summary = task.summary.replace('${invoices}', 'invoices');
+  const mod = MODULES[lab.scenario];
+  const summary = lab.summary.replace('${invoices}', 'invoices');
+  const steps = scenarioStepsFor(lab);
+  const checkpoints = getCheckpoints(lab.id);
+  const history = myRecords.filter((r) => r.labId === lab.id);
+  const topoKind =
+    lab.scenario === 'replication' ? 'replication' : lab.scenario === 'migrate' ? 'migration' : 'single';
 
   return (
     <div className="fade-up">
       <Button
         type="text"
         icon={<ArrowLeftOutlined />}
-        onClick={() => navigate('/courses')}
+        onClick={() => navigate('/')}
         style={{ marginBottom: 12, color: 'var(--muted)', paddingLeft: 0 }}
       >
-        返回任务列表
+        返回场景广场
       </Button>
 
       <div className="panel" style={{ padding: '20px 22px', marginBottom: 16 }}>
@@ -66,22 +73,20 @@ export default function TaskDetail() {
               color: mod.color,
             }}
           >
-            <ModuleGlyph kind={task.module} size={24} />
+            <ModuleGlyph kind={lab.scenario} size={24} />
           </div>
           <div>
             <Typography.Title level={3} style={{ margin: 0, fontSize: 21 }}>
-              {task.title}
+              {lab.title}
             </Typography.Title>
-            <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ marginTop: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: mod.color }}>{mod.label}</span>
               <span className="dim">·</span>
-              <span className="dim" style={{ fontSize: 12 }}>
-                难度 {task.difficulty}/5
-              </span>
+              <span className="dim" style={{ fontSize: 12 }}>{lab.db}</span>
               <span className="dim">·</span>
-              <span className="dim" style={{ fontSize: 12 }}>
-                建议 {task.minutes} 分钟
-              </span>
+              <span className="dim" style={{ fontSize: 12 }}>难度 {lab.difficulty}/5</span>
+              <span className="dim">·</span>
+              <span className="dim" style={{ fontSize: 12 }}>建议 {lab.minutes} 分钟</span>
             </div>
           </div>
         </div>
@@ -94,42 +99,39 @@ export default function TaskDetail() {
         <div style={{ display: 'grid', gap: 16 }}>
           <div className="panel">
             <div className="panel-head">
-              <div className="panel-title">这个任务会发生什么</div>
+              <div className="panel-title">这个实验会发生什么</div>
               <span className="dim" style={{ fontSize: 12 }}>
-                开始任务后按 1 → 4 顺序发生
+                按 1 → 4 依次发生，第 4 步贯穿整个操作过程
               </span>
             </div>
             <div className="panel-body">
-              <ScenarioFlow
-                steps={scenarioStepsT2}
-                states={['pending', 'pending', 'active', 'pending']}
-              />
+              <ScenarioFlow steps={steps} states={['pending', 'pending', 'active', 'pending']} />
               <div
                 style={{
                   marginTop: 18,
                   padding: '10px 12px',
                   borderRadius: 8,
-                  background: 'rgba(251,191,36,0.07)',
-                  border: '1px solid rgba(251,191,36,0.3)',
+                  background: 'rgba(76,141,255,0.08)',
+                  border: '1px solid rgba(76,141,255,0.3)',
                   fontSize: 12.5,
-                  color: '#fcd34d',
+                  color: '#b9d2ff',
                   lineHeight: 1.7,
                 }}
               >
-                故障注入在环境准备阶段完成，你看不到注入脚本；排查与恢复由你通过 SQL 工作台或终端完成。
+                没有“提交”步骤：你每执行一次 SQL 或命令，平台就在后台重新判定检查点，完成度随之变化；达到 100% 自动完成。
               </div>
             </div>
           </div>
 
           <div className="panel">
             <div className="panel-head">
-              <div className="panel-title">评分检查点</div>
+              <div className="panel-title">实时判定的检查点</div>
               <span className="dim" style={{ fontSize: 12 }}>
-                提交后统一校验
+                完成度 = 已达成检查点权重之和（查看提示后该项按 50% 计）
               </span>
             </div>
             <div className="panel-body" style={{ display: 'grid', gap: 10 }}>
-              {checkpointsOfT2.map((cp) => (
+              {checkpoints.map((cp) => (
                 <div
                   key={cp.id}
                   style={{
@@ -146,10 +148,16 @@ export default function TaskDetail() {
                   <div style={{ fontSize: 13.5 }}>{cp.title}</div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
                     <div style={{ width: 80, height: 6, background: '#16253f', borderRadius: 3, overflow: 'hidden' }}>
-                      <div style={{ width: `${cp.weight * 100}%`, height: '100%', background: '#4c8dff' }} />
+                      <div
+                        style={{
+                          width: `${(cp.weight / checkpoints.reduce((s, c) => s + c.weight, 0)) * 100}%`,
+                          height: '100%',
+                          background: '#4c8dff',
+                        }}
+                      />
                     </div>
-                    <span className="mono" style={{ fontSize: 12, color: '#9fc2ff', width: 46, textAlign: 'right' }}>
-                      {Math.round(cp.weight * 100)}%
+                    <span className="mono" style={{ fontSize: 12, color: '#9fc2ff', width: 52, textAlign: 'right' }}>
+                      {Math.round((cp.weight / checkpoints.reduce((s, c) => s + c.weight, 0)) * 100)}%
                     </span>
                   </div>
                 </div>
@@ -163,34 +171,43 @@ export default function TaskDetail() {
             <div className="panel-head">
               <div className="panel-title">环境</div>
               <Tag style={{ marginInlineEnd: 0, background: 'rgba(52,211,153,0.1)', borderColor: 'rgba(52,211,153,0.35)', color: '#6ee7b7' }}>
-                MySQL 8.4
+                {lab.db}
               </Tag>
             </div>
             <div className="panel-body" style={{ paddingTop: 12 }}>
-              <TopologyDiagram kind="single" compact fault={false} />
+              <TopologyDiagram kind={topoKind} compact fault={lab.scenario === 'backup'} />
             </div>
           </div>
 
           <div className="panel">
             <div className="panel-head">
-              <div className="panel-title">历史尝试</div>
+              <div className="panel-title">我的记录</div>
             </div>
             <div className="panel-body" style={{ paddingTop: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#fbbf24' }} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 13 }}>12-28 10:20</div>
-                  <div className="dim" style={{ fontSize: 11.5, marginTop: 2 }}>
-                    未通过 · 40 分
-                  </div>
+              {history.length === 0 ? (
+                <div className="dim" style={{ fontSize: 12, lineHeight: 1.7 }}>
+                  还没有做过这个实验。每次尝试都会记录完成度，重来不会覆盖历史。
                 </div>
-                <Button size="small" type="link" disabled>
-                  查看
-                </Button>
-              </div>
-              <div className="dim" style={{ fontSize: 12, marginTop: 12, lineHeight: 1.7 }}>
-                重来会创建新的尝试与新的沙箱，历史记录保留。
-              </div>
+              ) : (
+                history.map((h) => (
+                  <div key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        background: h.completion >= 100 ? '#34d399' : '#fbbf24',
+                      }}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: 13 }}>{h.at}</div>
+                      <div className="dim" style={{ fontSize: 11.5, marginTop: 2 }}>
+                        {h.status} · 完成度 {h.completion}%
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
@@ -204,12 +221,12 @@ export default function TaskDetail() {
               setOpen(true);
             }}
           >
-            开始任务
+            {lab.myCompletion > 0 && lab.myCompletion < 100 ? '继续实验（重新开始）' : '开始实验'}
           </Button>
         </div>
       </div>
 
-      <Modal open={open} title="准备任务环境" footer={null} closable={false} maskClosable={false} keyboard={false} width={480}>
+      <Modal open={open} title="准备实验环境" footer={null} closable={false} maskClosable={false} keyboard={false} width={480}>
         <div style={{ paddingTop: 8 }}>
           <Steps
             direction="vertical"
@@ -221,7 +238,7 @@ export default function TaskDetail() {
                 title: '环境准备中',
                 description: phase === 'provisioning' ? '创建沙箱容器、执行初始化与故障注入…' : '等待中',
               },
-              { title: '环境就绪', description: '自动进入沙箱工作区' },
+              { title: '环境就绪', description: '自动进入工作区，完成度从 0% 开始' },
             ]}
           />
           <Space style={{ marginTop: 8 }}>

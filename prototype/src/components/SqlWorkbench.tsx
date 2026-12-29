@@ -19,7 +19,13 @@ interface RowRec {
   row: (string | number)[];
 }
 
-export default function SqlWorkbench() {
+export default function SqlWorkbench({
+  restored,
+  onOperation,
+}: {
+  restored: boolean;
+  onOperation: (sql: string, result: SqlResult) => void;
+}) {
   const [role, setRole] = useState('primary');
   const [sql, setSql] = useState('SELECT COUNT(*) FROM invoices;');
   const [result, setResult] = useState<SqlResult | null>(null);
@@ -30,10 +36,11 @@ export default function SqlWorkbench() {
   const execute = (text?: string) => {
     const target = (text ?? sql).trim();
     if (!target) return;
-    const r = runMockSql(target);
+    const r = runMockSql(target, restored);
     setResult(r);
     setLastExec(target);
     setHistory((h) => [target, ...h].slice(0, 30));
+    onOperation(target, r);
   };
 
   return (
@@ -50,7 +57,7 @@ export default function SqlWorkbench() {
             options={[{ value: 'primary', label: 'primary · MySQL 8.4' }]}
           />
           <span className="dim" style={{ fontSize: 12 }}>
-            只读语句不影响数据；DDL/DML 会立即生效
+            只读语句不影响数据；DDL/DML 会立即生效 · 每次执行后自动判定
           </span>
         </Space>
         <Button onClick={() => setHistoryOpen(true)}>历史（{history.length}）</Button>
