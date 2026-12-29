@@ -55,6 +55,11 @@ var internalKeys = new InternalKeys(hmacKey!, ticketKey!);
 
 builder.Services.AddSingleton(sandboxOptions);
 builder.Services.AddSingleton(orchestrationOptions);
+// 编排/判定/注入组件通过 IOptions<T> 注入配置，这里显式包装，避免落到默认值（如 /data/dtp）
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<SandboxOptions>>(
+    Microsoft.Extensions.Options.Options.Create(sandboxOptions));
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<OrchestrationOptions>>(
+    Microsoft.Extensions.Options.Options.Create(orchestrationOptions));
 builder.Services.AddSingleton(internalKeys);
 builder.Services.AddSingleton(new WorkerStore(metadataCs));
 builder.Services.AddSingleton<SandboxRegistry>();
@@ -67,6 +72,8 @@ var evaluatorOptions = new EvaluatorOptions
     TotalBudgetSeconds = int.TryParse(builder.Configuration["Evaluator:TotalBudgetSeconds"], out var budget) ? budget : 60,
 };
 builder.Services.AddSingleton(evaluatorOptions);
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<EvaluatorOptions>>(
+    Microsoft.Extensions.Options.Options.Create(evaluatorOptions));
 builder.Services.AddSingleton(new TerminalTicketService(ticketKey!));
 builder.Services.AddHttpClient<InternalEventClient>(http =>
 {

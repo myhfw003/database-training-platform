@@ -187,7 +187,8 @@ public static class DataGenerator
                 if (max < min) (min, max) = (max, min);
                 var span = (long)(max - min).TotalSeconds;
                 var seconds = min.AddSeconds(span <= 0 ? 0 : (long)(next() % ((ulong)span + 1)));
-                return seconds.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+                // MySQL DATETIME 不接受 ISO 的 T/Z 分隔符；该格式同时被 MySQL 与 PostgreSQL timestamp 接受
+                return seconds.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             }
             case "text":
             {

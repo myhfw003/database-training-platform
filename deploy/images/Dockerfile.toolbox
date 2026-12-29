@@ -2,6 +2,14 @@
 # 构建需要外网 apt 源；离线部署时在构建机执行 pack-offline.sh 一并打包
 FROM debian:trixie-slim
 
+# 可选：国内构建机用 --build-arg APT_MIRROR=mirrors.tuna.tsinghua.edu.cn 切换源
+ARG APT_MIRROR=deb.debian.org
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    elif [ -f /etc/apt/sources.list ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list; \
+    fi
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bash coreutils procps less vim-tiny \

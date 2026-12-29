@@ -195,9 +195,9 @@ public sealed partial class FaultInjector
                 {
                     const string script = """
                         export MYSQL_PWD="$1"; cs="$2"
-                        mysql -h127.0.0.1 -uroot -e "ALTER DATABASE training CHARACTER SET = $cs;"
+                        mysql -h127.0.0.1 -uroot -e "SET SESSION sql_mode=''; ALTER DATABASE training CHARACTER SET = $cs;"
                         for t in $(mysql -h127.0.0.1 -uroot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='training' AND table_type='BASE TABLE'"); do
-                          mysql -h127.0.0.1 -uroot training -e "ALTER TABLE \`$t\` CONVERT TO CHARACTER SET $cs;"
+                          mysql -h127.0.0.1 -uroot training -e "SET SESSION sql_mode=''; ALTER TABLE \`$t\` CONVERT TO CHARACTER SET $cs;"
                         done
                         """;
                     await RunScriptAsync(info, session, faultId, script, [session.RootPassword, charset], timeout, ct);

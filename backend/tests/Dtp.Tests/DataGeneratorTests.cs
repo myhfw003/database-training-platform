@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dtp.Worker.Orchestration.Generation;
@@ -71,7 +72,9 @@ public class DataGeneratorTests
             Assert.Matches(@"^ORD-\d{6}-[0-9a-f]{4}$", (string)row[1]!);
             Assert.InRange((decimal)row[2]!, 10.00m, 20.00m);
             Assert.Contains((string)row[3]!, new[] { "pending", "paid", "cancelled" });
-            var created = DateTimeOffset.Parse((string)row[4]!);
+            Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", (string)row[4]!);
+            var created = DateTimeOffset.Parse((string)row[4]!, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
             Assert.InRange(created, DateTimeOffset.Parse("2026-01-01T00:00:00Z"), DateTimeOffset.Parse("2026-01-02T00:00:00Z"));
             Assert.IsType<bool>(row[5]);
             Assert.True(((string)row[6]!).Length <= 30);

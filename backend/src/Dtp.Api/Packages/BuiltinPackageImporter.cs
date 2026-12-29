@@ -161,8 +161,8 @@ public static class BuiltinPackageImporter
             foreach (var file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
             {
                 var rel = Path.GetRelativePath(dir, file).Replace('\\', '/');
-                // 固定条目时间戳，保证同一目录多次打包得到相同 content_hash
-                var entry = zip.CreateEntry($"{prefix}/{rel}");
+                // 与上传格式一致：task.yaml 与 files/ 位于 zip 根目录；固定时间戳保证 content_hash 可复现
+                var entry = zip.CreateEntry(rel);
                 entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
                 using var entryStream = entry.Open();
                 using var fs = File.OpenRead(file);

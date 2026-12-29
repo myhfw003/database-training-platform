@@ -366,7 +366,7 @@ public sealed class WorkerStore
             INSERT INTO evaluation_runs (attempt_id, seq, trigger, started_at, finished_at, duration_ms, completion_after, changed_count, partial, error)
             VALUES (@attemptId,
                     COALESCE((SELECT MAX(seq) FROM evaluation_runs WHERE attempt_id = @attemptId), 0) + 1,
-                    @trigger::eval_trigger, @startedAt, @finishedAt, @durationMs, @completion, @changed, @partial, @error)
+                    @trigger::eval_trigger, @startedAt, @finishedAt, @durationMs, @completion, @changed, @partial, @error::text)
             RETURNING seq
             """, conn, tx))
         {
@@ -388,7 +388,7 @@ public sealed class WorkerStore
                 INSERT INTO checkpoint_progress
                     (attempt_id, checkpoint_id, seq, status, weight, hint_used, contribution, actual, detail, duration_ms, truncated, eval_seq, evaluated_at)
                 VALUES (@attemptId, @checkpointId, @seq, @status::check_status, @weight, @hintUsed, @contribution,
-                        CASE WHEN @actual IS NULL THEN NULL ELSE @actual::jsonb END, @detail, @durationMs, @truncated, @evalSeq, @evaluatedAt)
+                        @actual::jsonb, @detail::text, @durationMs, @truncated, @evalSeq, @evaluatedAt)
                 ON CONFLICT (attempt_id, checkpoint_id) DO UPDATE SET
                     seq = EXCLUDED.seq,
                     status = EXCLUDED.status,
@@ -420,16 +420,23 @@ public sealed class WorkerStore
 
         if (completion >= 100m)
         {
+            // ready 状态也可能直接达成 100%（例如仅需重启服务的故障），同样自动完成
+            var prevStatus = "active";
+            await using (var prev = new NpgsqlCommand("SELECT status::text FROM attempts WHERE id = @id FOR UPDATE", conn, tx))
+            {
+                prev.Parameters.AddWithValue("id", attemptId);
+                prevStatus = (string?)await prev.ExecuteScalarAsync(ct) ?? "active";
+            }
             await using var complete = new NpgsqlCommand("""
                 UPDATE attempts
                 SET completion = 100, completion_updated_at = @now, updated_at = @now,
-                    status = CASE WHEN status = 'active'::attempt_status THEN 'completed'::attempt_status ELSE status END,
-                    completed_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE completed_at END,
-                    finished_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE finished_at END,
-                    grace_until_at = CASE WHEN status = 'active'::attempt_status THEN @now + interval '10 minutes' ELSE grace_until_at END,
-                    deadline_at = CASE WHEN status = 'active'::attempt_status THEN @now ELSE deadline_at END,
-                    end_reason = CASE WHEN status = 'active'::attempt_status THEN 'completed_100' ELSE end_reason END
-                WHERE id = @id AND status IN ('active'::attempt_status, 'completed'::attempt_status)
+                    status = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN 'completed'::attempt_status ELSE status END,
+                    completed_at = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN @now ELSE completed_at END,
+                    finished_at = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN @now ELSE finished_at END,
+                    grace_until_at = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN @now + interval '10 minutes' ELSE grace_until_at END,
+                    deadline_at = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN @now ELSE deadline_at END,
+                    end_reason = CASE WHEN status IN ('ready'::attempt_status, 'active'::attempt_status) THEN 'completed_100' ELSE end_reason END
+                WHERE id = @id AND status IN ('ready'::attempt_status, 'active'::attempt_status, 'completed'::attempt_status)
                 """, conn, tx);
             complete.Parameters.AddWithValue("id", attemptId);
             complete.Parameters.AddWithValue("now", finishedAt);
@@ -451,7 +458,7 @@ public sealed class WorkerStore
                 {
                     await using var ev = new NpgsqlCommand("""
                         INSERT INTO attempt_events (attempt_id, occurred_at, from_status, to_status, actor, reason)
-                        VALUES (@id, @now, 'active'::attempt_status, 'completed'::attempt_status, 'evaluator', 'completed_100');
+                        VALUES (@id, @now, @from::attempt_status, 'completed'::attempt_status, 'evaluator', 'completed_100');
                         INSERT INTO attempt_jobs (attempt_id, job_type, payload, status, priority, attempt_count, max_attempts, available_at, created_at)
                         SELECT @id, 'destroy'::job_type, '{"reason":"completed_100"}'::jsonb, 'pending'::job_status, 200, 0, 3, @now, @now
                         WHERE NOT EXISTS (
@@ -459,6 +466,7 @@ public sealed class WorkerStore
                         """, conn, tx);
                     ev.Parameters.AddWithValue("id", attemptId);
                     ev.Parameters.AddWithValue("now", finishedAt);
+                    ev.Parameters.AddWithValue("from", prevStatus);
                     await ev.ExecuteNonQueryAsync(ct);
                     await using var freeze = new NpgsqlCommand("UPDATE er_models SET is_frozen = true WHERE attempt_id = @id AND NOT is_frozen", conn, tx);
                     freeze.Parameters.AddWithValue("id", attemptId);

@@ -120,9 +120,16 @@ public sealed class AttemptOrchestrator(
                 await docker.RemoveContainerAsync(containerName, ct);
                 // PG 从库先以休眠进程占位，由 pg-reset-standby 脚本 pg_basebackup 后再启动数据库
                 var standby = topology == "pg-replication" && spec.Role == "standby";
-                var cmd = standby
-                    ? (IList<string>)["bash", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"]
-                    : null;
+                IList<string>? cmd = null;
+                if (standby)
+                {
+                    cmd = ["bash", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"];
+                }
+                else if (spec.Engine == "mysql" && topology == "mysql-replication")
+                {
+                    // MySQL 默认 server_id=1，主从必须不同，否则 IO 线程直接报 equal server ids
+                    cmd = [spec.Role == "master" ? "--server-id=1" : "--server-id=2"];
+                }
                 var handle = await docker.CreateAndStartAsync(new SandboxContainerSpec(
                     attemptId, info.UserId, info.TaskId, spec.Role, spec.Image, containerName, networkName, workspaceDir, env,
                     memoryMiB, cpuCores, _sandbox.PidsLimit, cmd), ct);

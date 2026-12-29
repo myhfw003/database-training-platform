@@ -46,7 +46,11 @@ public static class TopologyScripts
         master_ip="$1"; pw="$2"
         export MYSQL_PWD="$pw"
         for i in $(seq 1 60); do mysql -h127.0.0.1 -uroot -e "SELECT 1" >/dev/null 2>&1 && break; sleep 1; done
-        read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW MASTER STATUS' | awk '{print $1, $2}')"
+        # MySQL 8.4 起 SHOW MASTER STATUS 更名为 SHOW BINARY LOG STATUS
+        read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW BINARY LOG STATUS' | awk '{print $1, $2}')"
+        if [ -z "$master_file" ]; then
+          read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW MASTER STATUS' 2>/dev/null | awk '{print $1, $2}')"
+        fi
         [ -n "$master_file" ] || { echo "无法读取主库 binlog 位点（主库未开启 binlog？）" >&2; exit 1; }
         mysql -h127.0.0.1 -uroot -e "STOP REPLICA; RESET REPLICA ALL; CHANGE REPLICATION SOURCE TO SOURCE_HOST='$master_ip', SOURCE_PORT=3306, SOURCE_USER='root', SOURCE_PASSWORD='$pw', SOURCE_LOG_FILE='$master_file', SOURCE_LOG_POS=$master_pos, SOURCE_AUTO_POSITION=0, SOURCE_SSL=1, GET_SOURCE_PUBLIC_KEY=1; START REPLICA;"
         for i in $(seq 1 30); do
@@ -56,7 +60,7 @@ public static class TopologyScripts
           if [ "$io" = "Yes" ] && [ "$sql" = "Yes" ]; then exit 0; fi
           sleep 1
         done
-        echo "$status" >&2
+        echo "$status" | grep -E "Replica_IO_Running:|Replica_SQL_Running:|Last_IO_Error:|Last_SQL_Error:|Source_Host:|Source_Log_File:|Source_SSL_Allowed:|Source_public_key_path:" >&2 || echo "$status" >&2
         exit 1
         """;
 
@@ -68,7 +72,12 @@ public static class TopologyScripts
         mysqldump -h"$master_ip" -uroot --single-transaction --source-data=2 --databases training > "$tmp"
         master_file=$(grep -m1 -o "SOURCE_LOG_FILE='[^']*'" "$tmp" | cut -d"'" -f2 || true)
         master_pos=$(grep -m1 -o "SOURCE_LOG_POS=[0-9]*" "$tmp" | cut -d= -f2 || true)
-        [ -n "$master_file" ] || read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW MASTER STATUS' | awk '{print $1, $2}')"
+        if [ -z "$master_file" ]; then
+          read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW BINARY LOG STATUS' | awk '{print $1, $2}')"
+        fi
+        if [ -z "$master_file" ]; then
+          read -r master_file master_pos <<< "$(mysql -h"$master_ip" -uroot -N -e 'SHOW MASTER STATUS' 2>/dev/null | awk '{print $1, $2}')"
+        fi
         mysql -h127.0.0.1 -uroot -e "STOP REPLICA; RESET REPLICA ALL; DROP DATABASE IF EXISTS training; CREATE DATABASE training;"
         mysql -h127.0.0.1 -uroot training < "$tmp"
         rm -f "$tmp"
@@ -80,13 +89,14 @@ public static class TopologyScripts
           if [ "$io" = "Yes" ] && [ "$sql" = "Yes" ]; then exit 0; fi
           sleep 1
         done
-        echo "$status" >&2
+        echo "$status" | grep -E "Replica_IO_Running:|Replica_SQL_Running:|Last_IO_Error:|Last_SQL_Error:|Source_Host:|Source_Log_File:|Source_SSL_Allowed:|Source_public_key_path:" >&2 || echo "$status" >&2
         exit 1
         """;
 
     private const string PgSetupReplication = """
         data="${PGDATA:-/var/lib/postgresql/data}"
-        grep -qE "^host[[:space:]]+replication[[:space:]]" "$data/pg_hba.conf" || \
+        # 默认 pg_hba.conf 只允许 127.0.0.1 的 replication；需显式放开容器网段
+        grep -qE "^host[[:space:]]+replication[[:space:]]+all[[:space:]]+0\.0\.0\.0/0" "$data/pg_hba.conf" || \
           echo "host replication all 0.0.0.0/0 scram-sha-256" >> "$data/pg_hba.conf"
         su postgres -c "psql -At -c 'SELECT pg_reload_conf();'" >/dev/null
         """;
@@ -96,9 +106,13 @@ public static class TopologyScripts
         data=/var/lib/postgresql/data
         mkdir -p "$data"
         chown postgres:postgres "$data"
+        chmod 700 "$data"
         su postgres -c "rm -rf $data/* /tmp/postgres-standby.log"
         su postgres -c "PGPASSWORD='$pw' pg_basebackup -h $primary_ip -p $primary_port -U postgres -D $data -Fp -Xs -R -P -w"
-        su postgres -c "pg_ctl -D $data -l /tmp/postgres-standby.log -w start"
+        if ! su postgres -c "pg_ctl -D $data -l /tmp/postgres-standby.log -w -t 60 -o \"-c listen_addresses='*'\" start"; then
+          su postgres -c "cat /tmp/postgres-standby.log" >&2 || true
+          exit 1
+        fi
         for i in $(seq 1 30); do
           st=$(su postgres -c "psql -At -c \"SELECT status FROM pg_stat_wal_receiver\"" 2>/dev/null || true)
           if [ "$st" = "streaming" ]; then exit 0; fi
