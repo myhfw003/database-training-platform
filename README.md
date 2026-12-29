@@ -9,7 +9,7 @@
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 仓库骨架与基础设施（后端解决方案、EF 迁移骨架、compose、部署脚本、前端骨架） | 已完成（代码级；本机无 Docker，`docker compose up` 未实测） |
-| M1 | 开放注册、场景目录、故障案例入口 | 待开始 |
+| M1 | 开放注册、场景目录、故障案例入口（后端接口、种子数据、SignalR Hub 骨架） | 已完成（代码级；无数据库环境未做接口联调） |
 | M2–M8 | 详见 `docs/08-实施计划.md` | 待开始 |
 
 ## 目录结构
@@ -61,7 +61,7 @@ npm run dev
 
 ```bash
 cd deploy
-cp .env.example .env      # 填写 POSTGRES_PASSWORD、JWT_SIGNING_KEY、INTERNAL_HMAC_KEY、SEAWEEDFS_TAG 等
+cp .env.example .env      # 填写 POSTGRES_PASSWORD、JWT_SIGNING_KEY、INTERNAL_HMAC_KEY、SEAWEEDFS_TAG、BOOTSTRAP_ADMIN_* 等
 docker compose up -d
 ./scripts/init-platform.sh
 ```

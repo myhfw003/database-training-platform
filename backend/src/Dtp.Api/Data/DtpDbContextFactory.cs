@@ -10,7 +10,7 @@ public sealed class DtpDbContextFactory : IDesignTimeDbContextFactory<DtpDbConte
     {
         var cs = Environment.GetEnvironmentVariable("ConnectionStrings__Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";
-        var options = new DbContextOptionsBuilder<DtpDbContext>().UseNpgsql(cs).Options;
+        var options = new DbContextOptionsBuilder<DtpDbContext>().UseDtpMetadataDatabase(cs).Options;
         return new DtpDbContext(options);
     }
 }

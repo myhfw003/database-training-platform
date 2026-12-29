@@ -1,13 +1,32 @@
+using Dtp.Api.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using Npgsql.NameTranslation;
 
 namespace Dtp.Api.Data;
 
+/// <summary>
+/// 元数据库 DbContext（03）。枚举使用 PostgreSQL 原生类型，名字为 snake_case（03 §1）。
+/// </summary>
 public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbContext(options)
 {
+    public static readonly NpgsqlSnakeCaseNameTranslator EnumNameTranslator = new();
+
     public DbSet<SchemaMeta> SchemaMeta => Set<SchemaMeta>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Scenario> Scenarios => Set<Scenario>();
+    public DbSet<TrainingTask> Tasks => Set<TrainingTask>();
+    public DbSet<TaskVersion> TaskVersions => Set<TaskVersion>();
+    public DbSet<FaultCase> Cases => Set<FaultCase>();
+    public DbSet<FaultCatalogEntry> FaultCatalog => Set<FaultCatalogEntry>();
+    public DbSet<Attempt> Attempts => Set<Attempt>();
+    public DbSet<PlatformEvent> PlatformEvents => Set<PlatformEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.HasPostgresEnum<TaskState>(name: "task_state", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<AttemptStatus>(name: "attempt_status", nameTranslator: EnumNameTranslator);
+
         modelBuilder.Entity<SchemaMeta>(e =>
         {
             e.ToTable("schema_meta");
@@ -16,5 +35,247 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
             e.Property(x => x.Value).HasColumnName("value").IsRequired();
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         });
+
+        ConfigureUsers(modelBuilder);
+        ConfigureScenarios(modelBuilder);
+        ConfigureTasks(modelBuilder);
+        ConfigureTaskVersions(modelBuilder);
+        ConfigureFaultCatalog(modelBuilder);
+        ConfigureCases(modelBuilder);
+        ConfigureAttempts(modelBuilder);
+        ConfigurePlatformEvents(modelBuilder);
+    }
+
+    private static void ConfigureUsers(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<User>(e =>
+        {
+            e.ToTable("users");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.Username).HasColumnName("username").IsRequired();
+            e.Property(x => x.DisplayName).HasColumnName("display_name").IsRequired();
+            e.Property(x => x.PasswordHash).HasColumnName("password_hash").IsRequired();
+            e.Property(x => x.IsAdmin).HasColumnName("is_admin").HasDefaultValue(false);
+            e.Property(x => x.Interests).HasColumnName("interests").HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]");
+            e.Property(x => x.RefreshTokenHash).HasColumnName("refresh_token_hash");
+            e.Property(x => x.DisabledAt).HasColumnName("disabled_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            e.HasIndex(x => x.Username).IsUnique().HasDatabaseName("ux_users_username");
+        });
+    }
+
+    private static void ConfigureScenarios(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Scenario>(e =>
+        {
+            e.ToTable("scenarios");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.Slug).HasColumnName("slug").IsRequired();
+            e.Property(x => x.Name).HasColumnName("name").IsRequired();
+            e.Property(x => x.Description).HasColumnName("description").IsRequired();
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.Icon).HasColumnName("icon").IsRequired();
+            e.HasIndex(x => x.Slug).IsUnique().HasDatabaseName("ux_scenarios_slug");
+        });
+    }
+
+    private static void ConfigureTasks(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TrainingTask>(e =>
+        {
+            e.ToTable("tasks");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.Slug).HasColumnName("slug").IsRequired();
+            e.Property(x => x.ScenarioId).HasColumnName("scenario_id");
+            e.Property(x => x.AuthorUserId).HasColumnName("author_user_id");
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.ActiveVersionId).HasColumnName("active_version_id");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            e.HasIndex(x => x.Slug).IsUnique().HasDatabaseName("ux_tasks_slug");
+            e.HasIndex(x => new { x.ScenarioId, x.Seq }).HasDatabaseName("ix_tasks_scenario_seq");
+            e.HasOne(x => x.Scenario).WithMany().HasForeignKey(x => x.ScenarioId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Author).WithMany().HasForeignKey(x => x.AuthorUserId).OnDelete(DeleteBehavior.Restrict);
+            // active_version_id 与 task_versions 存在循环引用，删除行为设为 NoAction；约束在数据库层保留
+            e.HasOne(x => x.ActiveVersion).WithMany().HasForeignKey(x => x.ActiveVersionId).OnDelete(DeleteBehavior.NoAction);
+        });
+    }
+
+    private static void ConfigureTaskVersions(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TaskVersion>(e =>
+        {
+            e.ToTable("task_versions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.TaskId).HasColumnName("task_id");
+            e.Property(x => x.Version).HasColumnName("version").IsRequired();
+            e.Property(x => x.State).HasColumnName("state").HasColumnType("task_state");
+            e.Property(x => x.SchemaVersion).HasColumnName("schema_version");
+            e.Property(x => x.ContentHash).HasColumnName("content_hash").IsRequired();
+            e.Property(x => x.PackageObjectKey).HasColumnName("package_object_key").IsRequired();
+            e.Property(x => x.DraftObjectKey).HasColumnName("draft_object_key");
+            e.Property(x => x.Title).HasColumnName("title").IsRequired();
+            e.Property(x => x.Summary).HasColumnName("summary").IsRequired();
+            e.Property(x => x.Difficulty).HasColumnName("difficulty");
+            e.Property(x => x.EstimatedMinutes).HasColumnName("estimated_minutes");
+            e.Property(x => x.DbEngine).HasColumnName("db_engine").IsRequired();
+            e.Property(x => x.Topology).HasColumnName("topology").IsRequired();
+            e.Property(x => x.Tags).HasColumnName("tags").HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]");
+            e.Property(x => x.KnowledgePoints).HasColumnName("knowledge_points").HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]");
+            e.Property(x => x.Manifest).HasColumnName("manifest").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.CheckpointCount).HasColumnName("checkpoint_count");
+            e.Property(x => x.TrialSeed).HasColumnName("trial_seed");
+            e.Property(x => x.TrialResult).HasColumnName("trial_result").HasColumnType("jsonb");
+            e.Property(x => x.TrialPassedAt).HasColumnName("trial_passed_at");
+            e.Property(x => x.PublishedBy).HasColumnName("published_by");
+            e.Property(x => x.PublishedAt).HasColumnName("published_at");
+            e.Property(x => x.ArchivedAt).HasColumnName("archived_at");
+            e.HasIndex(x => new { x.TaskId, x.Version }).IsUnique().HasDatabaseName("ux_task_versions_task_version");
+            e.HasIndex(x => x.ContentHash).IsUnique().HasDatabaseName("ux_task_versions_content_hash");
+            e.HasOne(x => x.Task).WithMany(t => t.Versions).HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.PublishedBy).OnDelete(DeleteBehavior.Restrict);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_task_versions_difficulty", "difficulty BETWEEN 1 AND 5");
+                t.HasCheckConstraint("ck_task_versions_estimated_minutes", "estimated_minutes BETWEEN 1 AND 240");
+                t.HasCheckConstraint("ck_task_versions_manifest_jsonb", "jsonb_typeof(manifest) = 'object'");
+            });
+        });
+    }
+
+    private static void ConfigureFaultCatalog(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FaultCatalogEntry>(e =>
+        {
+            e.ToTable("fault_catalog");
+            e.HasKey(x => x.FaultId);
+            e.Property(x => x.FaultId).HasColumnName("fault_id");
+            e.Property(x => x.CatalogVersion).HasColumnName("catalog_version");
+            e.Property(x => x.Name).HasColumnName("name").IsRequired();
+            e.Property(x => x.Category).HasColumnName("category").IsRequired();
+            e.Property(x => x.Executor).HasColumnName("executor").IsRequired();
+            e.Property(x => x.RequiresFile).HasColumnName("requires_file");
+            e.Property(x => x.AllowedTopologies).HasColumnName("allowed_topologies").HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]");
+            e.Property(x => x.ParamsSchema).HasColumnName("params_schema").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.DefaultTimeoutSeconds).HasColumnName("default_timeout_seconds");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_fault_catalog_category", "category IN ('BIZ','OPS','MIG','REP')");
+                t.HasCheckConstraint("ck_fault_catalog_executor", "executor IN ('sql','container','control','replication')");
+                t.HasCheckConstraint("ck_fault_catalog_params_schema_jsonb", "jsonb_typeof(params_schema) = 'object'");
+            });
+        });
+    }
+
+    private static void ConfigureCases(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FaultCase>(e =>
+        {
+            e.ToTable("cases");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.Slug).HasColumnName("slug").IsRequired();
+            e.Property(x => x.Title).HasColumnName("title").IsRequired();
+            e.Property(x => x.Symptom).HasColumnName("symptom").IsRequired();
+            e.Property(x => x.FaultId).HasColumnName("fault_id").IsRequired();
+            e.Property(x => x.TaskId).HasColumnName("task_id");
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.Published).HasColumnName("published");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasIndex(x => x.Slug).IsUnique().HasDatabaseName("ux_cases_slug");
+            e.HasIndex(x => x.Seq).HasFilter("published").HasDatabaseName("ix_cases_seq");
+            e.HasOne(x => x.Fault).WithMany().HasForeignKey(x => x.FaultId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Task).WithMany().HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.SetNull);
+        });
+    }
+
+    private static void ConfigureAttempts(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Attempt>(e =>
+        {
+            e.ToTable("attempts");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.TaskVersionId).HasColumnName("task_version_id");
+            e.Property(x => x.Status).HasColumnName("status").HasColumnType("attempt_status");
+            e.Property(x => x.Seed).HasColumnName("seed");
+            e.Property(x => x.DerivedParams).HasColumnName("derived_params").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.IsTrialRun).HasColumnName("is_trial_run");
+            e.Property(x => x.Completion).HasColumnName("completion").HasPrecision(5, 1);
+            e.Property(x => x.CompletionUpdatedAt).HasColumnName("completion_updated_at");
+            e.Property(x => x.DeadlineAt).HasColumnName("deadline_at");
+            e.Property(x => x.GraceUntilAt).HasColumnName("grace_until_at");
+            e.Property(x => x.HintPenalty).HasColumnName("hint_penalty").HasPrecision(3, 2);
+            e.Property(x => x.QueuedAt).HasColumnName("queued_at");
+            e.Property(x => x.ProvisionedAt).HasColumnName("provisioned_at");
+            e.Property(x => x.StartedAt).HasColumnName("started_at");
+            e.Property(x => x.CompletedAt).HasColumnName("completed_at");
+            e.Property(x => x.FinishedAt).HasColumnName("finished_at");
+            e.Property(x => x.EndReason).HasColumnName("end_reason");
+            e.Property(x => x.LastActivityAt).HasColumnName("last_activity_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            // 03 §4.3：同一用户同时只有 1 个进行中的尝试
+            e.HasIndex(x => x.UserId)
+                .IsUnique()
+                .HasFilter("status IN ('queued','provisioning','ready','active')")
+                .HasDatabaseName("ux_attempts_one_active");
+            e.HasIndex(x => new { x.UserId, x.CreatedAt }).HasDatabaseName("ix_attempts_user_created");
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.TaskVersion).WithMany().HasForeignKey(x => x.TaskVersionId).OnDelete(DeleteBehavior.Restrict);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_attempts_completion", "completion BETWEEN 0 AND 100");
+                t.HasCheckConstraint("ck_attempts_hint_penalty", "hint_penalty BETWEEN 0 AND 1");
+                t.HasCheckConstraint("ck_attempts_derived_params_jsonb", "jsonb_typeof(derived_params) = 'object'");
+            });
+        });
+    }
+
+    private static void ConfigurePlatformEvents(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<PlatformEvent>(e =>
+        {
+            e.ToTable("platform_events");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.OccurredAt).HasColumnName("occurred_at");
+            e.Property(x => x.ActorUserId).HasColumnName("actor_user_id");
+            e.Property(x => x.Action).HasColumnName("action").IsRequired();
+            e.Property(x => x.TargetType).HasColumnName("target_type");
+            e.Property(x => x.TargetId).HasColumnName("target_id");
+            e.Property(x => x.Detail).HasColumnName("detail").HasColumnType("jsonb");
+            e.HasIndex(x => new { x.TargetType, x.TargetId }).HasDatabaseName("ix_platform_events_target");
+        });
+    }
+}
+
+public static class DtpNpgsqlExtensions
+{
+    /// <summary>统一 Npgsql 选项：命令超时与原生枚举映射（读取与写入都依赖 MapEnum）。</summary>
+    public static DbContextOptionsBuilder<T> UseDtpMetadataDatabase<T>(this DbContextOptionsBuilder<T> builder, string connectionString)
+        where T : DbContext
+    {
+        builder.UseNpgsql(connectionString, npg => npg
+            .CommandTimeout(2)
+            .MapEnum<TaskState>("task_state", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator));
+        return builder;
+    }
+
+    public static DbContextOptionsBuilder UseDtpMetadataDatabase(this DbContextOptionsBuilder builder, string connectionString)
+    {
+        builder.UseNpgsql(connectionString, npg => npg
+            .CommandTimeout(2)
+            .MapEnum<TaskState>("task_state", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator));
+        return builder;
     }
 }

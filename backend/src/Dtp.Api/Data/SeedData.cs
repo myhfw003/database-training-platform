@@ -1,0 +1,82 @@
+namespace Dtp.Api.Data;
+
+/// <summary>
+/// M1 内置种子数据（03 §4.2）：七个场景、故障目录最小集、22 个实验占位、6 个故障案例入口。
+/// 实验包清单与检查点在 M3 由 tasks/ 下的真实任务包导入替换，这里是列表/详情接口可用的占位版本。
+/// </summary>
+public static class SeedData
+{
+    public sealed record ScenarioSeed(string Slug, string Name, string Description, int Seq, string Icon);
+
+    public sealed record FaultSeed(
+        string FaultId, string Name, string Category, string Executor, bool RequiresFile,
+        string[] AllowedTopologies, string ParamsSchemaJson, int DefaultTimeoutSeconds);
+
+    public sealed record TaskSeed(
+        string Slug, string Title, string Summary, string ScenarioSlug, short Difficulty, int EstimatedMinutes,
+        string DbEngine, string Topology, string[] Tags);
+
+    public sealed record CaseSeed(string Slug, string Title, string Symptom, string FaultId, string TaskSlug, int Seq);
+
+    public static readonly ScenarioSeed[] Scenarios =
+    [
+        new("design", "数据库设计", "ER 建模、主外键、规范化与索引设计", 1, "design"),
+        new("seed", "模拟数据", "批量造数、规则分布与写入性能", 2, "seed"),
+        new("backup", "备份还原", "逻辑/物理备份、时间点恢复与故障处理", 3, "backup"),
+        new("migrate", "数据迁移", "同构与异构迁移、类型映射与时区字符集", 4, "migrate"),
+        new("perf", "性能优化", "慢查询、执行计划、索引与锁等待", 5, "perf"),
+        new("security", "权限安全", "用户与角色、最小权限、审计", 6, "security"),
+        new("replication", "主从复制", "一主一从、延迟排查与从库重建", 7, "replication"),
+    ];
+
+    // 05 中与 M1 故障案例入口相关的 6 个类型（完整目录在 M4 起导入）
+    public static readonly FaultSeed[] Faults =
+    [
+        new("BIZ-DELETE-NO-WHERE", "无 WHERE 条件的 DELETE", "BIZ", "sql", true, ["single"], "{}", 30),
+        new("BIZ-UPDATE-NO-WHERE", "无 WHERE 条件的 UPDATE", "BIZ", "sql", true, ["single"], "{}", 30),
+        new("OPS-DISK-FULL", "磁盘写满", "OPS", "container", false, ["single"],
+            """{"type":"object","additionalProperties":false,"properties":{"fillPercent":{"type":"integer","default":95}}}""", 60),
+        new("REP-LAG-INDUCED", "复制延迟注入", "REP", "container", false, ["mysql-replication", "pg-replication"],
+            """{"type":"object","additionalProperties":false,"properties":{"lagSeconds":{"type":"integer","default":30}}}""", 30),
+        new("MIG-CHARSET-MISMATCH", "字符集不匹配", "MIG", "container", false, ["migration"],
+            """{"type":"object","additionalProperties":false,"properties":{"charset":{"type":"string","default":"latin1"}}}""", 30),
+        new("MIG-PK-CONFLICT", "主键冲突", "MIG", "container", false, ["migration"],
+            """{"type":"object","additionalProperties":false,"properties":{"table":{"type":"string"},"rows":{"type":"integer","default":10}}}""", 30),
+    ];
+
+    public static readonly TaskSeed[] Tasks =
+    [
+        new("er-order-design", "订单系统的 ER 模型设计", "为订单业务绘制 ER 模型并用 DDL 落地：实体、主外键、约束与索引。", "design", 2, 30, "both", "single", ["ER设计", "DDL"]),
+        new("er-normalize-3nf", "把冗余表规范化到第三范式", "从一张宽表出发消除传递依赖与冗余，并验证规范化后的结构。", "design", 3, 40, "both", "single", ["范式", "ER设计"]),
+        new("seed-bulk-insert", "百万行订单数据批量造数", "用批量 INSERT 或存储过程在限定时间内造出符合分布要求的订单数据。", "seed", 2, 30, "mysql", "single", ["批量造数", "写入性能"]),
+        new("backup-delete-no-where", "误执行无 WHERE 的 DELETE 后恢复", "整表被清空，用逻辑备份配合 binlog 把数据恢复到一致性时点。", "backup", 2, 30, "mysql", "single", ["备份还原", "binlog"]),
+        new("backup-drop-table", "误删表后的恢复", "表被 DROP，从备份恢复表结构与数据并补齐后续变更。", "backup", 2, 25, "mysql", "single", ["备份还原", "结构恢复"]),
+        new("backup-wrong-condition", "条件写错的 DELETE 局部恢复", "只删错了一部分行，按条件精确恢复被删数据。", "backup", 3, 35, "mysql", "single", ["备份还原", "精确恢复"]),
+        new("backup-update-no-where", "无 WHERE 的 UPDATE 全表改错", "所有行被改成同一个值，借助备份与 binlog 找回原值。", "backup", 2, 30, "mysql", "single", ["备份还原", "binlog"]),
+        new("perf-slow-query", "慢查询定位与优化", "从慢日志找到慢查询，用 EXPLAIN 分析访问路径并优化到阈值内。", "perf", 3, 30, "mysql", "single", ["慢查询", "执行计划"]),
+        new("perf-index-choice", "索引选择与最左前缀", "为多条件查询设计合适的联合索引并验证执行计划。", "perf", 3, 30, "mysql", "single", ["索引", "执行计划"]),
+        new("ops-service-stopped", "数据库服务被停掉", "实例停止后排查日志与配置，恢复服务。", "perf", 2, 20, "mysql", "single", ["故障排查", "运维"]),
+        new("ops-connection-exhausted", "连接数被占满", "定位占用连接的会话并恢复可用连接。", "perf", 3, 30, "mysql", "single", ["连接管理", "运维"]),
+        new("ops-disk-full", "数据盘写满", "定位占满磁盘的文件，清理并恢复写入。", "perf", 3, 30, "mysql", "single", ["磁盘", "运维"]),
+        new("sec-least-privilege", "最小权限账号与授权", "创建只读/读写账号并按最小权限原则授予表级与列级权限。", "security", 2, 25, "mysql", "single", ["权限", "授权"]),
+        new("mig-charset", "迁移后的字符集乱码", "MySQL 迁到 PostgreSQL 后中文乱码，定位编码问题并正确迁移。", "migrate", 3, 40, "both", "migration", ["字符集", "异构迁移"]),
+        new("mig-pk-conflict", "迁移时主键冲突", "目标库已有数据，处理主键冲突完成幂等迁移。", "migrate", 3, 35, "both", "migration", ["主键冲突", "幂等"]),
+        new("mig-drop-rows", "导入静默丢行", "目标行数比源端少，找出丢行原因并修复。", "migrate", 3, 30, "both", "migration", ["行数校验", "迁移"]),
+        new("mig-timezone", "迁移后时间整体偏移", "时区语义不一致导致时间偏移，修正类型与时区设置。", "migrate", 3, 30, "both", "migration", ["时区", "迁移"]),
+        new("rep-sql-thread-stopped", "复制 SQL 线程停止", "从库复制中断，排查错误并恢复复制。", "replication", 3, 35, "mysql", "mysql-replication", ["复制", "故障排查"]),
+        new("rep-lag", "从库延迟越来越大", "定位复制延迟来源并让从库追平主库。", "replication", 3, 30, "mysql", "mysql-replication", ["复制延迟", "主从"]),
+        new("rep-skipped-tx", "误跳过一个事务", "复制跳过事务导致数据不一致，修复主从差异。", "replication", 4, 40, "mysql", "mysql-replication", ["复制", "数据一致性"]),
+        new("rep-diverged-data", "从库被误写导致数据分叉", "从库出现主库没有的数据，比对并重建一致从库。", "replication", 4, 40, "mysql", "mysql-replication", ["数据比对", "主从"]),
+        new("rep-master-crash", "主库宕机与切换演练", "主库异常宕机后完成切换并校验数据完整性。", "replication", 4, 35, "mysql", "mysql-replication", ["主从切换", "故障演练"]),
+    ];
+
+    public static readonly CaseSeed[] Cases =
+    [
+        new("table-wiped", "整表被清空了", "一条没有 WHERE 的 DELETE 删掉了全部数据，怎么恢复？", "BIZ-DELETE-NO-WHERE", "backup-delete-no-where", 1),
+        new("no-where-update", "全表被改成错的值", "UPDATE 忘了写条件，所有订单状态都变成同一个值。", "BIZ-UPDATE-NO-WHERE", "backup-update-no-where", 2),
+        new("charset-garbled", "迁移后中文变成乱码", "MySQL 迁到 PostgreSQL，文本列读出来是问号和乱码。", "MIG-CHARSET-MISMATCH", "mig-charset", 3),
+        new("pk-conflict", "迁移报主键冲突", "目标库已有数据，导入时 Duplicate entry 主键冲突。", "MIG-PK-CONFLICT", "mig-pk-conflict", 4),
+        new("replication-lag", "从库数据越来越旧", "主库查得到的数据，从库过了很久才出现。", "REP-LAG-INDUCED", "rep-lag", 5),
+        new("disk-full", "磁盘写满了", "写入全部失败：No space left on device，实例还能救吗？", "OPS-DISK-FULL", "ops-disk-full", 6),
+    ];
+}

@@ -1,8 +1,18 @@
 using System.Text;
+using Dtp.Api.Admin;
+using Dtp.Api.Auth;
+using Dtp.Api.Catalog;
+using Dtp.Api.Common;
 using Dtp.Api.Data;
+using Dtp.Api.Data.Entities;
+using Dtp.Api.Realtime;
 using Dtp.Shared;
 using Dtp.Shared.Health;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,28 +26,92 @@ var metadataCs = builder.Configuration.GetConnectionString("Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";
 var fileStoreEndpoint = builder.Configuration["FileStore:Endpoint"] ?? "http://localhost:8333";
 
-builder.Services.AddDbContext<DtpDbContext>(o =>
-    o.UseNpgsql(metadataCs, npg => npg.CommandTimeout(2)));
+var jwtOptions = new JwtOptions();
+builder.Configuration.GetSection(JwtOptions.SectionName).Bind(jwtOptions);
+if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey))
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        // 仅本地开发兜底；生产必须通过 Jwt__SigningKey 注入（07 §9）
+        jwtOptions.SigningKey = "dtp-development-only-signing-key-change-me-32bytes";
+    }
+    else
+    {
+        throw new InvalidOperationException("缺少 Jwt:SigningKey 配置（至少 32 字节）");
+    }
+}
+var jwtOptionsInstance = Options.Create(jwtOptions);
+var tokenService = new TokenService(jwtOptionsInstance);
+
+builder.Services.AddSingleton(jwtOptionsInstance);
+builder.Services.AddSingleton(tokenService);
+builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
+
+builder.Services.AddDbContext<DtpDbContext>(o => o.UseDtpMetadataDatabase(metadataCs));
 builder.Services.AddHttpClient("probe", c => c.Timeout = TimeSpan.FromSeconds(2));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;
+        o.TokenValidationParameters = tokenService.CreateValidationParameters();
+        o.Events = new JwtBearerEvents
+        {
+            // SignalR WebSocket 不能带 Authorization 头，按标准约定从查询串取 access_token（仅 /hubs）
+            OnMessageReceived = ctx =>
+            {
+                var accessToken = ctx.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken) && ctx.HttpContext.Request.Path.StartsWithSegments("/hubs"))
+                {
+                    ctx.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
+            OnChallenge = async ctx =>
+            {
+                ctx.HandleResponse();
+                if (!ctx.Response.HasStarted)
+                {
+                    await ApiResults.WriteErrorAsync(ctx.HttpContext, StatusCodes.Status401Unauthorized, "unauthorized", "请先登录或登录已过期");
+                }
+            },
+            OnForbidden = async ctx =>
+            {
+                if (!ctx.Response.HasStarted)
+                {
+                    await ApiResults.WriteErrorAsync(ctx.HttpContext, StatusCodes.Status403Forbidden, "forbidden", "没有权限访问该资源");
+                }
+            },
+        };
+    });
+
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+    .AddPolicy("Admin", p => p.RequireAuthenticatedUser().RequireClaim(TokenService.AdminClaim, "true"));
+
+builder.Services.AddSignalR();
 
 var app = builder.Build();
 
-// 07 §2.3：`dotnet Dtp.Api.dll migrate` 执行迁移后退出
+// 07 §2.3：`dotnet Dtp.Api.dll migrate` 执行迁移与种子后退出
 if (args.Contains("migrate"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<DtpDbContext>();
+    var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
     await db.Database.MigrateAsync();
-    await db.Database.ExecuteSqlRawAsync("""
-        INSERT INTO schema_meta (key, value, updated_at)
-        VALUES ('schema_version', 'm0', now())
-        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
-        """);
+    await UpdateSchemaVersionAsync(db, "m1");
+    await DatabaseSeeder.SeedAsync(db, app.Configuration, hasher, logger);
     Console.WriteLine("migrations applied");
     return;
 }
 
-await TryMigrateAsync(app);
+await TryMigrateAndSeedAsync(app);
+
+app.UseAuthentication();
+app.UseMiddleware<CurrentUserMiddleware>();
+app.UseAuthorization();
 
 app.MapGet("/healthz", async (DtpDbContext db, IHttpClientFactory httpFactory) =>
 {
@@ -71,14 +145,14 @@ app.MapGet("/healthz", async (DtpDbContext db, IHttpClientFactory httpFactory) =
     var json = HealthReport.ToJson("api", entries, DateTimeOffset.UtcNow);
     var code = HealthReport.AggregateStatus(entries) == HealthEntry.Unhealthy ? 503 : 200;
     return Results.Content(json, "application/json", Encoding.UTF8, code);
-});
+}).AllowAnonymous();
 
 app.MapGet("/api/v1/info", () => Results.Json(new
 {
     product = AppInfo.ProductName,
     service = "api",
     version = AppInfo.Version,
-}));
+})).AllowAnonymous();
 
 app.MapGet("/api/v1/schema", async (DtpDbContext db) =>
 {
@@ -87,21 +161,38 @@ app.MapGet("/api/v1/schema", async (DtpDbContext db) =>
         .Select(m => m.Value)
         .FirstOrDefaultAsync();
     return Results.Json(new { schemaVersion = version ?? "unknown" });
-});
+}).AllowAnonymous();
+
+app.MapAuthEndpoints();
+app.MapCatalogEndpoints();
+app.MapAdminEndpoints();
+app.MapHub<AttemptsHub>("/hubs/attempts");
 
 app.Run();
 
-static async Task TryMigrateAsync(WebApplication app)
+static async Task UpdateSchemaVersionAsync(DtpDbContext db, string version)
+{
+    await db.Database.ExecuteSqlRawAsync("""
+        INSERT INTO schema_meta (key, value, updated_at)
+        VALUES ('schema_version', {0}, now())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+        """, version);
+}
+
+static async Task TryMigrateAndSeedAsync(WebApplication app)
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<DtpDbContext>();
+    var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
     var log = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
     for (var attempt = 1; attempt <= 5; attempt++)
     {
         try
         {
             await db.Database.MigrateAsync();
-            log.LogInformation("metadata database migrated");
+            await UpdateSchemaVersionAsync(db, "m1");
+            await DatabaseSeeder.SeedAsync(db, app.Configuration, hasher, log);
+            log.LogInformation("metadata database migrated and seeded");
             return;
         }
         catch (Exception ex)

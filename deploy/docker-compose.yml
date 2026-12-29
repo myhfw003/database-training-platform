@@ -52,6 +52,8 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
       Cors__Origins: ${CORS_ORIGINS:-}
+      BootstrapAdmin__Username: ${BOOTSTRAP_ADMIN_USERNAME:-}
+      BootstrapAdmin__Password: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - /data/dtp:/data/dtp
       - ./whitelist.txt:/app/config/whitelist.txt:ro
