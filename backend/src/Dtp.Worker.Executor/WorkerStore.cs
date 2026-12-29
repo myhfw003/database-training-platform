@@ -4,7 +4,8 @@ using Npgsql;
 namespace Dtp.Worker.Executor;
 
 public sealed record AttemptProvisionInfo(
-    long AttemptId, long UserId, long TaskId, long TaskVersionId, string Status, string ManifestJson, string Topology, bool IsTrialRun);
+    long AttemptId, long UserId, long TaskId, long TaskVersionId, string Status, string ManifestJson, string Topology, bool IsTrialRun,
+    long Seed, string DerivedParamsJson, string PackageObjectKey);
 
 public sealed record AttemptStatusRow(
     long Id, long UserId, string Status, DateTimeOffset DeadlineAt, DateTimeOffset? ProvisionedAt, DateTimeOffset? FinishedAt);
@@ -30,14 +31,17 @@ public sealed class WorkerStore
         await using var conn = Open();
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            SELECT a.id, a.user_id, tv.task_id, a.task_version_id, a.status::text, tv.manifest::text, tv.topology, a.is_trial_run
+            SELECT a.id, a.user_id, tv.task_id, a.task_version_id, a.status::text, tv.manifest::text, tv.topology, a.is_trial_run,
+                   a.seed, a.derived_params::text, tv.package_object_key
             FROM attempts a JOIN task_versions tv ON tv.id = a.task_version_id
             WHERE a.id = @id
             """, conn);
         cmd.Parameters.AddWithValue("id", attemptId);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct)) return null;
-        return new AttemptProvisionInfo(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetBoolean(7));
+        return new AttemptProvisionInfo(
+            r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetBoolean(7),
+            r.GetInt64(8), r.GetString(9), r.GetString(10));
     }
 
     public async Task<string?> GetAttemptStatusAsync(long attemptId, CancellationToken ct)
@@ -301,6 +305,20 @@ public sealed class WorkerStore
         return map;
     }
 
+    public async Task MergeTruthAsync(long attemptId, string truthJson, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            INSERT INTO attempt_truth (attempt_id, values, created_at)
+            VALUES (@id, @truth::jsonb, now())
+            ON CONFLICT (attempt_id) DO UPDATE SET values = attempt_truth.values || EXCLUDED.values
+            """, conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        cmd.Parameters.AddWithValue("truth", truthJson);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     public async Task<HashSet<string>> GetHintUsedIdsAsync(long attemptId, CancellationToken ct)
     {
         await using var conn = Open();
@@ -434,6 +452,16 @@ public sealed class WorkerStore
                     await using var freeze = new NpgsqlCommand("UPDATE er_models SET is_frozen = true WHERE attempt_id = @id AND NOT is_frozen", conn, tx);
                     freeze.Parameters.AddWithValue("id", attemptId);
                     await freeze.ExecuteNonQueryAsync(ct);
+                    // 试运行通过：记录到任务版本（试运行固定种子 0，06 §3）
+                    await using var trial = new NpgsqlCommand("""
+                        UPDATE task_versions tv
+                        SET trial_passed_at = @now, trial_result = jsonb_build_object('completion', 100, 'finishedAt', @now)
+                        FROM attempts a
+                        WHERE a.id = @id AND a.is_trial_run AND tv.id = a.task_version_id AND tv.trial_passed_at IS NULL
+                        """, conn, tx);
+                    trial.Parameters.AddWithValue("id", attemptId);
+                    trial.Parameters.AddWithValue("now", finishedAt);
+                    await trial.ExecuteNonQueryAsync(ct);
                 }
                 else
                 {

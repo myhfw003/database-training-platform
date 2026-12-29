@@ -20,6 +20,7 @@ public sealed class AttemptOrchestrator(
     WorkerStore store,
     InternalEventClient events,
     Evaluator evaluator,
+    PackageProvisioner provisioner,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<AttemptOrchestrator> logger)
 {
@@ -126,6 +127,9 @@ public sealed class AttemptOrchestrator(
                 role, containerName, handle.ContainerId, networkName, ip, engine, port,
                 engine == "mysql" ? "root" : "postgres", password, database, image);
             registry.Set(attemptId, new Dictionary<string, SandboxRoleSession> { [role] = session });
+
+            // 04 §6.5：就绪后执行 topologySetup（M5）→ init → seedData，再上报 ready
+            await provisioner.RunAsync(info, ct);
 
             var applied = await events.SendAsync(attemptId, new AttemptEventRequest("ready", "worker", "provisioned"), ct);
             logger.LogInformation("attempt {AttemptId} provisioned ({Engine} {Image}) applied={Applied}", attemptId, engine, image, applied);

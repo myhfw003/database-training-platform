@@ -10,5 +10,6 @@
     </PackageReference>
     <PackageReference Include="Serilog.AspNetCore" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 </Project>

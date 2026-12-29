@@ -44,6 +44,44 @@ public sealed class SandboxDbClient
         }
     }
 
+    /// <summary>执行写操作（init SQL 等平台脚本），非只读、非查询。</summary>
+    public async Task ExecuteAsync(SandboxRoleSession session, string sql, TimeSpan timeout, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+        try
+        {
+            if (session.Engine == "mysql")
+            {
+                await using var conn = new MySqlConnection(MySqlBuilder(session).ConnectionString);
+                await conn.OpenAsync(cts.Token);
+                await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = Math.Max(1, (int)timeout.TotalSeconds) };
+                await cmd.ExecuteNonQueryAsync(cts.Token);
+            }
+            else
+            {
+                await using var conn = new NpgsqlConnection(PgBuilder(session).ConnectionString);
+                await conn.OpenAsync(cts.Token);
+                await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = Math.Max(1, (int)timeout.TotalSeconds) };
+                await cmd.ExecuteNonQueryAsync(cts.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new SandboxDbException("执行超时", "timeout", isTimeout: true);
+        }
+        catch (Exception ex) when (ex is MySqlException or NpgsqlException or InvalidOperationException or TimeoutException)
+        {
+            var code = ex switch
+            {
+                MySqlException m => m.Number.ToString(),
+                NpgsqlException n => n.ErrorCode.ToString(),
+                _ => null,
+            };
+            throw new SandboxDbException(ex.GetBaseException().Message, code);
+        }
+    }
+
     private static MySqlConnectionStringBuilder MySqlBuilder(SandboxRoleSession s) => new()
     {
         Server = s.IpAddress,

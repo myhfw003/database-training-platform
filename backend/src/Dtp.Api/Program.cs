@@ -7,6 +7,7 @@ using Dtp.Api.Common;
 using Dtp.Api.Data;
 using Dtp.Api.Data.Entities;
 using Dtp.Api.Er;
+using Dtp.Api.Packages;
 using Dtp.Api.Realtime;
 using Dtp.Shared;
 using Dtp.Shared.Health;
@@ -63,6 +64,7 @@ builder.Services.AddSingleton(jwtOptionsInstance);
 builder.Services.AddSingleton(tokenService);
 builder.Services.AddSingleton(new Dtp.Shared.Internal.TerminalTicketService(jwtOptions.SigningKey));
 builder.Services.AddSingleton(internalKeys);
+builder.Services.AddSingleton<PackageStorage>();
 builder.Services.AddSingleton(ImageWhitelist.Load(
     builder.Configuration["Security:WhitelistPath"] ?? "/app/config/whitelist.txt",
     LoggerFactory.Create(b => b.AddConsole()).CreateLogger("Whitelist")));
@@ -196,6 +198,7 @@ app.MapAdminEndpoints();
 app.MapAttemptEndpoints();
 app.MapAttemptProgressEndpoints();
 app.MapErEndpoints();
+app.MapPackageEndpoints();
 app.MapInternalEndpoints();
 app.MapInternalProgressEndpoints();
 app.MapHub<AttemptsHub>("/hubs/attempts");

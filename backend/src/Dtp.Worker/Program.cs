@@ -78,6 +78,7 @@ builder.Services.AddHttpClient<InternalProgressClient>(http =>
     http.Timeout = TimeSpan.FromSeconds(10);
 });
 builder.Services.AddSingleton<Evaluator>();
+builder.Services.AddSingleton<PackageProvisioner>();
 builder.Services.AddSingleton<AttemptOrchestrator>();
 builder.Services.AddHostedService<PeriodicEvaluator>();
 builder.Services.AddHostedService<JobPoller>();
