@@ -58,12 +58,23 @@ if (string.IsNullOrWhiteSpace(hmacKey))
         throw new InvalidOperationException("缺少 Internal:HmacKey 配置");
     }
 }
+if (!builder.Environment.IsDevelopment())
+{
+    // 公测 P0：生产环境强制强密钥，拒绝开发兜底值、过短密钥与示例占位值
+    SecretRules.EnsureStrong("Jwt:SigningKey", jwtOptions.SigningKey);
+    SecretRules.EnsureStrong("Internal:HmacKey", hmacKey);
+    if (string.Equals(jwtOptions.SigningKey, hmacKey, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Jwt:SigningKey 与 Internal:HmacKey 不能使用同一个密钥");
+    }
+}
 var internalKeys = new Dtp.Shared.Internal.InternalKeys(hmacKey, jwtOptions.SigningKey);
 
 builder.Services.AddSingleton(jwtOptionsInstance);
 builder.Services.AddSingleton(tokenService);
 builder.Services.AddSingleton(new Dtp.Shared.Internal.TerminalTicketService(jwtOptions.SigningKey));
 builder.Services.AddSingleton(internalKeys);
+builder.Services.AddSingleton(BuildObjectStore(builder.Configuration));
 builder.Services.AddSingleton<PackageStorage>();
 builder.Services.AddSingleton<Dtp.Api.Admin.PlatformSettingsStore>();
 builder.Services.AddSingleton(ImageWhitelist.Load(
@@ -161,6 +172,7 @@ await TryMigrateAndSeedAsync(app);
 
 app.UseAuthentication();
 app.UseMiddleware<CurrentUserMiddleware>();
+app.UseMiddleware<AbuseRateLimitMiddleware>();
 app.UseAuthorization();
 
 app.MapGet("/healthz", async (DtpDbContext db, IHttpClientFactory httpFactory) =>
@@ -261,3 +273,13 @@ static async Task TryMigrateAndSeedAsync(WebApplication app)
     }
     log.LogError("migrate gave up; /healthz will report database state");
 }
+
+static Dtp.Shared.Storage.ObjectStorageClient BuildObjectStore(IConfiguration config) =>
+    new(new Dtp.Shared.Storage.ObjectStorageSettings(
+        Endpoint: config["FileStore:Endpoint"] ?? "http://localhost:8333",
+        UseS3: bool.TryParse(config["FileStore:UseS3"], out var useS3) && useS3,
+        Bucket: config["FileStore:Bucket"] ?? "dtp",
+        AccessKey: config["FileStore:AccessKey"] ?? "",
+        SecretKey: config["FileStore:SecretKey"] ?? "",
+        Region: config["FileStore:Region"] ?? "us-east-1"));
+

@@ -94,7 +94,7 @@ public static class TopologyScripts
         """;
 
     private const string PgSetupReplication = """
-        data="${PGDATA:-/var/lib/postgresql/data}"
+        data="${PGDATA:-/var/lib/postgresql/data-layer}"
         # 默认 pg_hba.conf 只允许 127.0.0.1 的 replication；需显式放开容器网段
         grep -qE "^host[[:space:]]+replication[[:space:]]+all[[:space:]]+0\.0\.0\.0/0" "$data/pg_hba.conf" || \
           echo "host replication all 0.0.0.0/0 scram-sha-256" >> "$data/pg_hba.conf"
@@ -103,7 +103,7 @@ public static class TopologyScripts
 
     private const string PgResetStandby = """
         primary_ip="$1"; pw="$2"; primary_port="${3:-5432}"
-        data=/var/lib/postgresql/data
+        data="${PGDATA:-/var/lib/postgresql/data-layer}"
         mkdir -p "$data"
         chown postgres:postgres "$data"
         chmod 700 "$data"

@@ -23,8 +23,8 @@ public sealed partial class FaultInjector(
 {
     private readonly SandboxOptions _sandbox = sandboxOptions.Value;
 
-    private const string MySqlDataDir = "/var/lib/mysql";
-    private const string PgDataDir = "/var/lib/postgresql/data";
+    private const string MySqlDataDir = "/var/lib/mysql-data";
+    private const string PgDataDir = "/var/lib/postgresql/data-layer";
 
     public async Task InjectAsync(
         AttemptProvisionInfo info, JsonElement manifest, JsonObject parameters, string? packageRoot, CancellationToken ct)
@@ -118,9 +118,13 @@ public sealed partial class FaultInjector(
         switch (faultId)
         {
             case "OPS-DISK-FULL":
+            {
+                // 写入量同时受容器磁盘配额约束（再额外留 64MB 触发 ENOSPC），避免配额未启用时写满宿主磁盘
+                var quotaMb = _sandbox.DiskLimitMiB > 0 ? (_sandbox.DiskLimitMiB + 64).ToString() : "0";
                 await RunScriptAsync(info, session, faultId, DiskFullScript,
-                    [session.Engine == "mysql" ? MySqlDataDir : PgDataDir, Int(p, "fillPercent", 95).ToString()], timeout, ct);
+                    [session.Engine == "mysql" ? MySqlDataDir : PgDataDir, Int(p, "fillPercent", 95).ToString(), quotaMb], timeout, ct);
                 return;
+            }
             case "OPS-BACKUP-FILE-TRUNCATED":
             {
                 var target = Get(p, "targetPath") ?? throw new InvalidOperationException("OPS-BACKUP-FILE-TRUNCATED 缺少 params.targetPath");
@@ -174,9 +178,9 @@ public sealed partial class FaultInjector(
                 {
                     "ibdata1" when session.Engine == "postgresql" => throw new InvalidOperationException("ibdata1 仅适用于 MySQL"),
                     "pg_control" or "redo" when session.Engine == "mysql" => throw new InvalidOperationException($"{whichFile} 仅适用于 PostgreSQL"),
-                    "ibdata1" => "/var/lib/mysql/ibdata1",
-                    "pg_control" => "/var/lib/postgresql/data/global/pg_control",
-                    "redo" => "/var/lib/postgresql/data/pg_wal",
+                    "ibdata1" => "/var/lib/mysql-data/ibdata1",
+                    "pg_control" => "/var/lib/postgresql/data-layer/global/pg_control",
+                    "redo" => "/var/lib/postgresql/data-layer/pg_wal",
                     _ => throw new InvalidOperationException($"不支持的数据文件类型：{whichFile}"),
                 };
                 // 05 §3：在数据库“停止”状态下写入随机字节；这里用 SIGSTOP 暂停进程（容器保持运行），
@@ -333,8 +337,8 @@ public sealed partial class FaultInjector(
                 : "kill -KILL $(pidof mysqld)";
         }
         return signal == "STOP"
-            ? "su postgres -c 'pg_ctl -D /var/lib/postgresql/data stop -m fast' || true"
-            : "kill -KILL $(head -1 /var/lib/postgresql/data/postmaster.pid)";
+            ? "su postgres -c 'pg_ctl -D /var/lib/postgresql/data-layer stop -m fast' || true"
+            : "kill -KILL $(head -1 /var/lib/postgresql/data-layer/postmaster.pid)";
     }
 
     private static string? Get(Dictionary<string, string> p, string key) => p.TryGetValue(key, out var v) ? v : null;
@@ -354,10 +358,14 @@ public sealed partial class FaultInjector(
     // ---- 内置注入脚本（容器内 bash；参数由位置参数传入，不拼接进脚本文本）----
 
     private const string DiskFullScript = """
-        dir="$1"; pct="$2"
+        dir="$1"; pct="$2"; quota_mb="${3:-0}"
         total=$(df -Pk "$dir" | awk 'NR==2{print $2}')
         avail=$(df -Pk "$dir" | awk 'NR==2{print $4}')
         kb=$(( avail * pct / 100 ))
+        if [ "$quota_mb" -gt 0 ]; then
+          cap=$(( quota_mb * 1024 ))
+          [ "$kb" -gt "$cap" ] && kb=$cap
+        fi
         [ "$kb" -lt 1024 ] && kb=1024
         # 预计写满后占用约 pct%（avail 取当前剩余空间，写入 avail*pct/100 后剩余 avail*(100-pct)/100）
         dd if=/dev/zero of="$dir/.dtp-diskfill.bin" bs=1k count="$kb" 2>/dev/null || true
@@ -375,8 +383,8 @@ public sealed partial class FaultInjector(
     // 暂停数据库进程→破坏数据文件→恢复进程；mysql/ptid 与 pg postmaster 用信号而非容器停止，便于后续 exec 排查
     private const string DataDirCorruptScript = """
         target="$1"
-        if [ -f /var/lib/postgresql/data/postmaster.pid ]; then
-          pid=$(head -1 /var/lib/postgresql/data/postmaster.pid)
+        if [ -f /var/lib/postgresql/data-layer/postmaster.pid ]; then
+          pid=$(head -1 /var/lib/postgresql/data-layer/postmaster.pid)
         else
           pid=$(pidof mysqld | awk '{print $1}')
         fi

@@ -33,7 +33,7 @@ echo "[init] 执行数据库迁移"
 "${COMPOSE[@]}" run --rm api migrate
 
 echo "[init] 当前 schema 版本"
-curl -fsS --max-time 5 http://127.0.0.1/api/v1/schema
+curl -fsSk --max-time 5 "https://127.0.0.1/api/v1/schema"
 echo
 
 REPO_DIR="$(dirname "$DEPLOY_DIR")"

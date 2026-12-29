@@ -564,6 +564,94 @@ public sealed class WorkerStore
     }
 
     /// <summary>周期判定（06 §2.1）：对进行中的尝试补齐 pending evaluate（15 秒周期由调用方控制）。</summary>
+    /// <summary>Worker 重启恢复（02 §6.3）：查找仍处于活跃状态但沙箱会话已随重启丢失的尝试。</summary>
+    public async Task<IReadOnlyList<(long Id, long UserId, string Status)>> GetLostSandboxAttemptsAsync(CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT a.id, a.user_id, a.status::text
+            FROM attempts a
+            WHERE a.status IN ('provisioning'::attempt_status, 'ready'::attempt_status, 'active'::attempt_status)
+              AND EXISTS (
+                SELECT 1 FROM attempt_containers c
+                WHERE c.attempt_id = a.id AND c.removed_at IS NULL
+              )
+            ORDER BY a.id
+            """, conn);
+        var list = new List<(long, long, string)>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add((r.GetInt64(0), r.GetInt64(1), r.GetString(2)));
+        }
+        return list;
+    }
+
+    /// <summary>将丢失沙箱会话的尝试原子地置为 failed(worker_restarted)：写事件、取消未完成作业、标记容器已移除。</summary>
+    public async Task<bool> FailLostSandboxAttemptAsync(long attemptId, string reason, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        string? fromStatus;
+        await using (var sel = new NpgsqlCommand("SELECT status::text FROM attempts WHERE id = @id FOR UPDATE", conn, tx))
+        {
+            sel.Parameters.AddWithValue("id", attemptId);
+            fromStatus = (string?)await sel.ExecuteScalarAsync(ct);
+        }
+        if (fromStatus is not ("provisioning" or "ready" or "active"))
+        {
+            await tx.RollbackAsync(ct);
+            return false;
+        }
+        var now = DateTimeOffset.UtcNow;
+        await using (var upd = new NpgsqlCommand("""
+            UPDATE attempts
+            SET status = 'failed'::attempt_status, end_reason = @reason,
+                finished_at = @now, deadline_at = @now, grace_until_at = @now + interval '10 minutes', updated_at = @now
+            WHERE id = @id
+            """, conn, tx))
+        {
+            upd.Parameters.AddWithValue("id", attemptId);
+            upd.Parameters.AddWithValue("reason", reason);
+            upd.Parameters.AddWithValue("now", now);
+            await upd.ExecuteNonQueryAsync(ct);
+        }
+        await using (var ev = new NpgsqlCommand("""
+            INSERT INTO attempt_events (attempt_id, occurred_at, from_status, to_status, actor, reason)
+            VALUES (@id, @now, @from::attempt_status, 'failed'::attempt_status, 'worker', @reason)
+            """, conn, tx))
+        {
+            ev.Parameters.AddWithValue("id", attemptId);
+            ev.Parameters.AddWithValue("now", now);
+            ev.Parameters.AddWithValue("from", fromStatus);
+            ev.Parameters.AddWithValue("reason", reason);
+            await ev.ExecuteNonQueryAsync(ct);
+        }
+        await using (var jobs = new NpgsqlCommand("""
+            UPDATE attempt_jobs
+            SET status = 'cancelled'::job_status, finished_at = @now
+            WHERE attempt_id = @id AND status IN ('pending'::job_status, 'leased'::job_status)
+              AND job_type <> 'destroy'::job_type
+            """, conn, tx))
+        {
+            jobs.Parameters.AddWithValue("id", attemptId);
+            jobs.Parameters.AddWithValue("now", now);
+            await jobs.ExecuteNonQueryAsync(ct);
+        }
+        await using (var containers = new NpgsqlCommand("""
+            UPDATE attempt_containers SET removed_at = @now WHERE attempt_id = @id AND removed_at IS NULL
+            """, conn, tx))
+        {
+            containers.Parameters.AddWithValue("id", attemptId);
+            containers.Parameters.AddWithValue("now", now);
+            await containers.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
     public async Task<int> EnqueuePeriodicEvaluatesAsync(CancellationToken ct)
     {
         await using var conn = Open();

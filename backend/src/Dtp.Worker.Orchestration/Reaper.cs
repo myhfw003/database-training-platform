@@ -25,6 +25,19 @@ public sealed class Reaper(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("reaper started (interval 30s)");
+        // Worker 重启后内存中的沙箱凭据与会话已丢失：启动时先清理遗留容器并把对应尝试标记为失败，避免用户卡在 Ready/Active
+        try
+        {
+            await RecoverLostSandboxesAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "recover lost sandboxes failed; will retry via orphans cleanup");
+        }
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         try
         {
@@ -50,12 +63,72 @@ public sealed class Reaper(
         }
     }
 
+    private async Task RecoverLostSandboxesAsync(CancellationToken ct)
+    {
+        var lost = await store.GetLostSandboxAttemptsAsync(ct);
+        foreach (var attempt in lost)
+        {
+            logger.LogWarning("attempt {AttemptId} lost its sandbox session after worker restart (status={Status}); cleaning up",
+                attempt.Id, attempt.Status);
+            try
+            {
+                await docker.RemoveAttemptObjectsAsync(attempt.Id, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "remove containers of lost attempt {AttemptId} failed", attempt.Id);
+            }
+            await store.FailLostSandboxAttemptAsync(attempt.Id, "worker_restarted", ct);
+        }
+    }
+
     public async Task RunOnceAsync(CancellationToken ct)
     {
         await RequeueExpiredLeasesAsync(ct);
         await ExpireAttemptsAsync(ct);
+        await CheckWorkspaceQuotaAsync(ct);
         await CleanOrphansAsync(ct);
         await CleanOldWorkspacesAsync(ct);
+    }
+
+    /// <summary>
+    /// 公测 P0 兜底：/workspace 为宿主 bind mount 不受容器存储配额约束，周期扫描并终止超限尝试（容器可写层另由 --storage-opt size 硬限制）。
+    /// </summary>
+    private async Task CheckWorkspaceQuotaAsync(CancellationToken ct)
+    {
+        if (_sandbox.DiskLimitMiB <= 0) return;
+        var limitBytes = _sandbox.DiskLimitMiB * 1024L * 1024L;
+        var active = await store.GetAttemptsByStatusAsync(["ready", "active"], ct);
+        foreach (var attempt in active)
+        {
+            var workspace = SandboxPaths.WorkspaceDir(_sandbox.DataDir, attempt.Id);
+            if (!Directory.Exists(workspace)) continue;
+            long total = 0;
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(workspace, "*", SearchOption.AllDirectories))
+                {
+                    total += new FileInfo(file).Length;
+                    if (total > limitBytes) break;
+                }
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+            if (total <= limitBytes) continue;
+            logger.LogWarning("attempt {AttemptId} workspace exceeds quota ({Bytes} > {Limit} bytes); terminating",
+                attempt.Id, total, limitBytes);
+            try
+            {
+                await docker.RemoveAttemptObjectsAsync(attempt.Id, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "remove containers of over-quota attempt {AttemptId} failed", attempt.Id);
+            }
+            await store.FailLostSandboxAttemptAsync(attempt.Id, "disk_quota_exceeded", ct);
+        }
     }
 
     private async Task RequeueExpiredLeasesAsync(CancellationToken ct)

@@ -881,6 +881,14 @@ namespace Dtp.Api.Data.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("published_by");
 
+                    b.Property<DateTimeOffset?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<long?>("ReviewedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("reviewed_by");
+
                     b.Property<int>("SchemaVersion")
                         .HasColumnType("integer")
                         .HasColumnName("schema_version");
@@ -939,6 +947,8 @@ namespace Dtp.Api.Data.Migrations
                         .HasDatabaseName("ux_task_versions_content_hash");
 
                     b.HasIndex("PublishedBy");
+
+                    b.HasIndex("ReviewedBy");
 
                     b.HasIndex("TaskId", "Version")
                         .IsUnique()
@@ -1216,6 +1226,11 @@ namespace Dtp.Api.Data.Migrations
                     b.HasOne("Dtp.Api.Data.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("PublishedBy")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Dtp.Api.Data.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ReviewedBy")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Dtp.Api.Data.Entities.TrainingTask", "Task")

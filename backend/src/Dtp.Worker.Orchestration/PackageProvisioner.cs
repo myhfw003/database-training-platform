@@ -20,6 +20,7 @@ public sealed class PackageProvisioner(
     SandboxRegistry registry,
     DockerSandboxClient docker,
     FaultInjector faultInjector,
+    Dtp.Shared.Storage.ObjectStorageClient objectStore,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<PackageProvisioner> logger)
 {
@@ -40,7 +41,7 @@ public sealed class PackageProvisioner(
             parameters = new JsonObject();
         }
 
-        var packageRoot = ExtractPackage(info);
+        var packageRoot = await ExtractPackageAsync(info, ct);
         // 04 §6.5：topologySetup → init → seedData → injections → Ready
         await RunTopologySetupAsync(info, manifest, parameters, ct);
         if (packageRoot is not null)
@@ -56,12 +57,25 @@ public sealed class PackageProvisioner(
         await faultInjector.InjectAsync(info, manifest, parameters, packageRoot, ct);
     }
 
-    private string? ExtractPackage(AttemptProvisionInfo info)
+    private async Task<string?> ExtractPackageAsync(AttemptProvisionInfo info, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(info.PackageObjectKey)) return null;
         var packagesRoot = Path.GetFullPath(Path.Combine(_sandbox.DataDir, "packages"));
         var zipPath = Path.GetFullPath(Path.Combine(packagesRoot, info.PackageObjectKey.Replace('\\', '/')));
-        if (!zipPath.StartsWith(packagesRoot, StringComparison.Ordinal) || !File.Exists(zipPath)) return null;
+        if (!zipPath.StartsWith(packagesRoot, StringComparison.Ordinal)) return null;
+        if (!File.Exists(zipPath) && objectStore.Enabled)
+        {
+            // 公测 P0：对象存储为权威副本，Worker 本地仅按需缓存
+            var bytes = await objectStore.GetAsync(info.PackageObjectKey, ct);
+            if (bytes is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
+                var tmp = zipPath + ".part";
+                await File.WriteAllBytesAsync(tmp, bytes, ct);
+                File.Move(tmp, zipPath, overwrite: true);
+            }
+        }
+        if (!File.Exists(zipPath)) return null;
 
         var workspace = SandboxPaths.WorkspaceDir(_sandbox.DataDir, info.AttemptId);
         var target = Path.Combine(workspace, ".dtp", "pkg");

@@ -10,6 +10,8 @@ public sealed class SandboxOptions
     public long MemoryMiB { get; set; } = 768;
     public double CpuCores { get; set; } = 1.0;
     public long PidsLimit { get; set; } = 256;
+    /// <summary>容器可写层磁盘上限（MiB，XFS project quota：--storage-opt size=）；0 表示不限制（仅非 XFS 环境调试用）。</summary>
+    public long DiskLimitMiB { get; set; } = 512;
     public int ReadyProbeTimeoutSeconds { get; set; } = 90;
 }
 

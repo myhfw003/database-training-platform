@@ -1,3 +1,3 @@
--- 终端中：du -sh /var/lib/mysql/* 找到占满磁盘的大文件（如 .dtp-diskfill.bin）并删除
--- rm -f /var/lib/mysql/.dtp-diskfill.bin
--- df -h /var/lib/mysql 确认空间恢复
+-- 终端中：du -sh /var/lib/mysql-data/* 找到占满磁盘的大文件（如 .dtp-diskfill.bin）并删除
+-- rm -f /var/lib/mysql-data/.dtp-diskfill.bin
+-- df -h /var/lib/mysql-data 确认空间恢复

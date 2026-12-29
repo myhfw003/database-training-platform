@@ -513,6 +513,11 @@ public static class CheckpointValidators
                 case "path-exists":
                     argv = ["test", "-e", Str(v, "path") ?? "/workspace"];
                     break;
+                case "path-absent":
+                    return (await ctx.Docker.ExecShellAsync(session.ContainerId,
+                        ["test", "-e", Str(v, "path") ?? "/workspace"], TimeSpan.FromSeconds(10), ct)).ExitCode != 0
+                        ? new ValidatorOutcome(true, "路径不存在")
+                        : new ValidatorOutcome(false, $"路径仍存在：{Str(v, "path")}");
                 default:
                     return ValidatorOutcome.Failed($"未知的具名检查：{named}");
             }

@@ -3,7 +3,7 @@
 # 依赖：wrk（读接口压测）与 jq/python3；本脚本只做读接口并发冒烟，N-01/N-05/N-06 需配合管理员与测试账号手工/后续扩展验证。
 set -euo pipefail
 
-API_BASE="${API_BASE:-http://127.0.0.1}"
+API_BASE="${API_BASE:-https://127.0.0.1}" # 公测起强制 HTTPS；自签证书下如 wrk 校验失败请先换成 CA 证书或临时指定 http://127.0.0.1
 DURATION="${DURATION:-30s}"
 # 可选：登录后取得的 access token（目录接口需要登录；未设置时以匿名请求压测，返回 401）
 DTP_TOKEN="${DTP_TOKEN:-}"

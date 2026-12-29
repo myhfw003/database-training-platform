@@ -39,12 +39,19 @@ if (string.IsNullOrWhiteSpace(hmacKey) || string.IsNullOrWhiteSpace(ticketKey))
 {
     throw new InvalidOperationException("缺少 Internal:HmacKey 或 Jwt:SigningKey 配置");
 }
+if (!builder.Environment.IsDevelopment())
+{
+    Dtp.Shared.SecretRules.EnsureStrong("Internal:HmacKey", hmacKey);
+    Dtp.Shared.SecretRules.EnsureStrong("Jwt:SigningKey", ticketKey);
+}
 
 var sandboxOptions = new SandboxOptions
 {
     DataDir = builder.Configuration["Storage:DataDir"] ?? "/data/dtp",
     SocketPath = builder.Configuration["Docker:SocketPath"] ?? "/var/run/docker.sock",
     ProvisionConcurrency = int.TryParse(builder.Configuration["Worker:Concurrency"], out var concurrency) ? concurrency : 5,
+    // 磁盘配额只在 XFS+pquota 宿主机生效；非 XFS 调试环境可设 0 关闭（见 docs/07 §1.3）
+    DiskLimitMiB = long.TryParse(builder.Configuration["Sandbox:DiskLimitMiB"], out var diskLimit) ? diskLimit : 512,
 };
 var orchestrationOptions = new OrchestrationOptions
 {
@@ -62,6 +69,13 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<Orchestratio
     Microsoft.Extensions.Options.Options.Create(orchestrationOptions));
 builder.Services.AddSingleton(internalKeys);
 builder.Services.AddSingleton(new WorkerStore(metadataCs));
+builder.Services.AddSingleton(new Dtp.Shared.Storage.ObjectStorageClient(new Dtp.Shared.Storage.ObjectStorageSettings(
+    Endpoint: builder.Configuration["FileStore:Endpoint"] ?? "http://localhost:8333",
+    UseS3: bool.TryParse(builder.Configuration["FileStore:UseS3"], out var fileStoreS3) && fileStoreS3,
+    Bucket: builder.Configuration["FileStore:Bucket"] ?? "dtp",
+    AccessKey: builder.Configuration["FileStore:AccessKey"] ?? "",
+    SecretKey: builder.Configuration["FileStore:SecretKey"] ?? "",
+    Region: builder.Configuration["FileStore:Region"] ?? "us-east-1")));
 builder.Services.AddSingleton<SandboxRegistry>();
 builder.Services.AddSingleton<DockerSandboxClient>();
 builder.Services.AddSingleton<SandboxDbClient>();

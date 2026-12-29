@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Dtp.Api.Admin;
 using Dtp.Api.Attempts;
 using Dtp.Api.Auth;
 using Dtp.Api.Common;
@@ -147,6 +148,8 @@ public static class PackageEndpoints
             versionEntity.TrialSeed = 0;
             versionEntity.TrialPassedAt = null;
             versionEntity.TrialResult = null;
+            versionEntity.ReviewedAt = null;
+            versionEntity.ReviewedBy = null;
         }
         else
         {
@@ -281,7 +284,7 @@ public static class PackageEndpoints
     }
 
     private static async Task<IResult> Publish(
-        string slug, string version, HttpContext ctx, DtpDbContext db)
+        string slug, string version, HttpContext ctx, DtpDbContext db, PlatformSettingsStore platformSettings)
     {
         var me = CurrentUser.Require(ctx);
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -304,6 +307,10 @@ public static class PackageEndpoints
         if (versionEntity.TrialPassedAt is null)
         {
             return ApiResults.Conflict("trial_not_passed", "试运行尚未以 100% 完成度通过，不能发布");
+        }
+        if (platformSettings.Load().PackageReviewRequired && versionEntity.ReviewedAt is null)
+        {
+            return ApiResults.Conflict("review_required", "该版本尚未通过管理员审核，暂不能发布，请联系管理员在管理端审核");
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -356,6 +363,8 @@ public static class PackageEndpoints
                 state = v.State.ToString().ToLowerInvariant(),
                 title = v.Title,
                 trialPassedAt = v.TrialPassedAt,
+                reviewedAt = v.ReviewedAt,
+                reviewedBy = v.ReviewedBy,
                 publishedAt = v.PublishedAt,
                 archivedAt = v.ArchivedAt,
                 checkpointCount = v.CheckpointCount,

@@ -21,6 +21,12 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
+    environment:
+      # 自签证书 CN/SAN 使用的主机名（正式环境挂载 CA 证书到 /etc/nginx/certs 后可不设）
+      DTP_TLS_DOMAIN: ${DTP_TLS_DOMAIN:-dtp.local}
+    volumes:
+      - nginx-certs:/etc/nginx/certs
     networks:
       - dtp-edge
       - dtp-net
@@ -48,10 +54,17 @@ services:
       ASPNETCORE_URLS: http://0.0.0.0:8080
       ConnectionStrings__Metadata: "Host=postgres;Port=5432;Database=dtp;Username=${POSTGRES_USER:?set POSTGRES_USER in .env};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
       FileStore__Endpoint: http://seaweedfs:8333
+      # 公测 P0：任务包 zip 存入 S3 兼容对象存储（SeaweedFS S3，内网 dtp-net 不对外暴露）
+      FileStore__UseS3: "true"
+      FileStore__Bucket: dtp
+      FileStore__AccessKey: ${SEAWEEDFS_ACCESS_KEY:-}
+      FileStore__SecretKey: ${SEAWEEDFS_SECRET_KEY:-}
       Worker__InternalBaseUrl: http://worker:5101
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
       Cors__Origins: ${CORS_ORIGINS:-}
+      # 限流按真实客户端 IP：仅信任 nginx 转发的 X-Forwarded-For
+      Api__TrustForwardedHeaders: "true"
       BootstrapAdmin__Username: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BootstrapAdmin__Password: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
@@ -92,6 +105,11 @@ services:
       Worker__Concurrency: "5"
       Security__AllowCustomCheck: "false"
       FileStore__Endpoint: http://seaweedfs:8333
+      # 公测 P0：任务包 zip 存入 S3 兼容对象存储（SeaweedFS S3，内网 dtp-net 不对外暴露）
+      FileStore__UseS3: "true"
+      FileStore__Bucket: dtp
+      FileStore__AccessKey: ${SEAWEEDFS_ACCESS_KEY:-}
+      FileStore__SecretKey: ${SEAWEEDFS_SECRET_KEY:-}
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Storage__DataDir: /data/dtp
@@ -169,5 +187,6 @@ networks:
   dtp-edge: {}
 
 volumes:
+  nginx-certs:
   pg-data: {}
   sw-data: {}

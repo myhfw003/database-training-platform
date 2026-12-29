@@ -28,13 +28,13 @@ injections:
       fillPercent: 95
 checkpoints:
   - id: disk-ok
-    title: "磁盘使用率低于 100%"
+    title: "占满磁盘的临时文件已清理"
     weight: 2
     validator:
       type: processCheck
       role: primary
-      check: df-usage
-      path: /var/lib/mysql
+      check: path-absent
+      path: /var/lib/mysql-data/.dtp-diskfill.bin
   - id: writable
     title: "订单表仍可写入"
     weight: 1

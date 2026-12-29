@@ -156,6 +156,8 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
             e.Property(x => x.TrialSeed).HasColumnName("trial_seed");
             e.Property(x => x.TrialResult).HasColumnName("trial_result").HasColumnType("jsonb");
             e.Property(x => x.TrialPassedAt).HasColumnName("trial_passed_at");
+            e.Property(x => x.ReviewedBy).HasColumnName("reviewed_by");
+            e.Property(x => x.ReviewedAt).HasColumnName("reviewed_at");
             e.Property(x => x.PublishedBy).HasColumnName("published_by");
             e.Property(x => x.PublishedAt).HasColumnName("published_at");
             e.Property(x => x.ArchivedAt).HasColumnName("archived_at");
@@ -163,6 +165,7 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
             e.HasIndex(x => x.ContentHash).IsUnique().HasDatabaseName("ux_task_versions_content_hash");
             e.HasOne(x => x.Task).WithMany(t => t.Versions).HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.PublishedBy).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.ReviewedBy).OnDelete(DeleteBehavior.Restrict);
             e.ToTable(t =>
             {
                 t.HasCheckConstraint("ck_task_versions_difficulty", "difficulty BETWEEN 1 AND 5");

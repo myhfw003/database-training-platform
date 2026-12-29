@@ -540,7 +540,9 @@ public static partial class PackageValidator
     public static string Sha256Hex(byte[] bytes) => System.Convert.ToHexStringLower(SHA256.HashData(bytes));
 }
 
-public sealed class PackageStorage(IConfiguration configuration)
+public sealed class PackageStorage(
+    IConfiguration configuration,
+    Dtp.Shared.Storage.ObjectStorageClient objectStore)
 {
     public string RootDir => configuration["Storage:PackageDir"]
                              ?? Path.Combine(configuration["Storage:DataDir"] ?? "/data/dtp", "packages");
@@ -549,6 +551,12 @@ public sealed class PackageStorage(IConfiguration configuration)
 
     public async Task SaveAsync(string slug, string version, byte[] zipBytes, CancellationToken ct)
     {
+        if (objectStore.Enabled)
+        {
+            // 公测 P0：对象存储启用时写入 S3 兼容存储（SeaweedFS/MinIO），本地磁盘仅作缓存/开发回退
+            await objectStore.PutAsync($"{slug}/{version}/package.zip", zipBytes, "application/zip", ct);
+            return;
+        }
         var path = PathOf(slug, version);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllBytesAsync(path, zipBytes, ct);

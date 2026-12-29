@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # 内置实验包试运行门禁（08 M5/M8）：以管理员身份逐个上传→试运行→等待 100%→发布。
 # 需在平台已启动且 tasks 未导入（或版本未占用）的环境中执行；环境变量：
-#   API_BASE（默认 http://127.0.0.1）、ADMIN_USER、ADMIN_PASSWORD、TRIAL_TIMEOUT_SECONDS（默认 900）
+#   API_BASE（默认 https://127.0.0.1）、ADMIN_USER、ADMIN_PASSWORD、TRIAL_TIMEOUT_SECONDS（默认 900）
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$(dirname "$SCRIPT_DIR")")"
 TASKS_DIR="$REPO_DIR/tasks"
-API_BASE="${API_BASE:-http://127.0.0.1}"
+API_BASE="${API_BASE:-https://127.0.0.1}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASSWORD="${ADMIN_PASSWORD:?请设置 ADMIN_PASSWORD（管理员账号密码）}"
 TRIAL_TIMEOUT_SECONDS="${TRIAL_TIMEOUT_SECONDS:-900}"
@@ -24,7 +24,7 @@ declare -A SCENARIO=(
 )
 
 echo "[verify] 登录管理员 $ADMIN_USER"
-TOKEN=$(curl -fsS -X POST "$API_BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+TOKEN=$(curl -fsSk -X POST "$API_BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
   -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASSWORD\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin)["accessToken"])')
 AUTH=(-H "Authorization: Bearer $TOKEN")
 
@@ -41,18 +41,18 @@ for task_dir in "$TASKS_DIR"/*; do
     zip_path="$tmp/$slug-$version.zip"
     (cd "$ver_dir" && zip -qr "$zip_path" .)
     echo "[verify] $slug@$version 上传（场景 $scenario）"
-    code=$(curl -sS -o "$tmp/upload.json" -w '%{http_code}' -X POST "$API_BASE/api/v1/packages" \
+    code=$(curl -sSk -o "$tmp/upload.json" -w '%{http_code}' -X POST "$API_BASE/api/v1/packages" \
       "${AUTH[@]}" -F "package=@$zip_path" -F "scenario=$scenario")
     if [[ "$code" != "201" ]]; then
       echo "[verify] $slug@$version 上传失败 HTTP $code: $(cat "$tmp/upload.json")" >&2; fail=1; rm -rf "$tmp"; continue
     fi
-    attempts=$(curl -fsS -X POST "$API_BASE/api/v1/packages/$slug/versions/$version/trial-run" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}' \
+    attempts=$(curl -fsSk -X POST "$API_BASE/api/v1/packages/$slug/versions/$version/trial-run" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}' \
       | python3 -c 'import sys,json; print(json.load(sys.stdin)["attemptId"])')
     echo "[verify] $slug@$version 试运行 attempt=$attempts，等待完成度 100%"
     deadline=$(( $(date +%s) + TRIAL_TIMEOUT_SECONDS ))
     passed=0
     while [[ $(date +%s) -lt $deadline ]]; do
-      body=$(curl -fsS "$API_BASE/api/v1/packages/$slug/versions/$version/trial" "${AUTH[@]}")
+      body=$(curl -fsSk "$API_BASE/api/v1/packages/$slug/versions/$version/trial" "${AUTH[@]}")
       state=$(echo "$body" | python3 -c 'import sys,json; d=json.load(sys.stdin); a=d.get("attempt") or {}; print(f"{a.get(\"status\",\"\")}|{a.get(\"completion\",0)}|{bool(d.get(\"trialPassedAt\"))}")')
       st=${state%%|*}; rest=${state#*|}; comp=${rest%%|*}; tp=${rest##*|}
       if [[ "$tp" == "True" ]] || ([[ "$st" == "completed" ]] && python3 -c "import sys; sys.exit(0 if float('$comp')>=100 else 1)"); then
@@ -66,7 +66,9 @@ for task_dir in "$TASKS_DIR"/*; do
     if [[ $passed -ne 1 ]]; then
       echo "[verify] $slug@$version 未通过试运行门禁" >&2; fail=1; rm -rf "$tmp"; continue
     fi
-    code=$(curl -sS -o "$tmp/publish.json" -w '%{http_code}' -X POST "$API_BASE/api/v1/packages/$slug/versions/$version/publish" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}')
+    # 公测起上传版本需管理员审核后才能发布；脚本以管理员身份执行，试运行通过后直接审核
+    curl -fsSk -o /dev/null -X POST "$API_BASE/api/v1/admin/packages/$slug/versions/$version/approve" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}'
+    code=$(curl -sSk -o "$tmp/publish.json" -w '%{http_code}' -X POST "$API_BASE/api/v1/packages/$slug/versions/$version/publish" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}')
     if [[ "$code" != "200" ]]; then
       echo "[verify] $slug@$version 发布失败 HTTP $code: $(cat "$tmp/publish.json")" >&2; fail=1
     else

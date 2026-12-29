@@ -17,7 +17,8 @@ public sealed record SandboxContainerSpec(
     long MemoryMiB,
     double CpuCores,
     long PidsLimit,
-    IList<string>? Cmd = null);
+    IList<string>? Cmd = null,
+    long DiskLimitMiB = 0);
 
 public sealed record SandboxContainerHandle(string ContainerId, string ContainerName);
 
@@ -159,6 +160,10 @@ public sealed class DockerSandboxClient : IDisposable
                 Memory = spec.MemoryMiB * 1024 * 1024,
                 NanoCPUs = (long)(spec.CpuCores * 1_000_000_000d),
                 PidsLimit = spec.PidsLimit,
+                // XFS + pquota 下的容器可写层上限；未配置 0 则不限制
+                StorageOpt = spec.DiskLimitMiB > 0
+                    ? new Dictionary<string, string> { ["size"] = $"{spec.DiskLimitMiB}m" }
+                    : null,
                 RestartPolicy = new RestartPolicy { Name = RestartPolicyKind.No },
                 NetworkMode = spec.NetworkName,
                 // 不申请特权能力（02 §10）

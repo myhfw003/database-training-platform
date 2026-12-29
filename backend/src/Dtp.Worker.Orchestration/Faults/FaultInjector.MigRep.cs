@@ -147,7 +147,7 @@ public sealed partial class FaultInjector
                 const string pgScript = """
                     export PGPASSWORD="$1"; keep="$2"
                     psql -h 127.0.0.1 -U postgres -d training -c "SELECT pg_switch_wal();" >/dev/null
-                    cd /var/lib/postgresql/data/pg_wal
+                    cd /var/lib/postgresql/data-layer/pg_wal
                     mapfile -t segs < <(ls -1 | grep -E '^[0-9]{24}$' | sort)
                     total=${#segs[@]}
                     rmcount=$(( total - keep ))

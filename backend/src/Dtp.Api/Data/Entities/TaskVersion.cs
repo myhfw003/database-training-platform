@@ -27,6 +27,8 @@ public sealed class TaskVersion
     public long TrialSeed { get; set; }
     public JsonDocument? TrialResult { get; set; }
     public DateTimeOffset? TrialPassedAt { get; set; }
+    public long? ReviewedBy { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
     public long? PublishedBy { get; set; }
     public DateTimeOffset? PublishedAt { get; set; }
     public DateTimeOffset? ArchivedAt { get; set; }

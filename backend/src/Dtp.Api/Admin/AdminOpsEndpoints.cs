@@ -55,6 +55,8 @@ public sealed class PlatformSettingsStore
         public bool AllowCustomCheck { get; set; }
         public int WorkerConcurrency { get; set; } = 5;
         public int RetentionMinutes { get; set; } = 180;
+        /// <summary>公测默认开启：作者上传的实验包版本须经管理员审核后才能发布。</summary>
+        public bool PackageReviewRequired { get; set; } = true;
         public DateTimeOffset? UpdatedAt { get; set; }
     }
 }
@@ -62,7 +64,7 @@ public sealed class PlatformSettingsStore
 /// <summary>管理员：平台配置、系统状态、全平台统计、下线实验包（09 A2–A4）。</summary>
 public static class AdminOpsEndpoints
 {
-    public sealed record UpdateSettingsRequest(bool? AllowCustomCheck, int? WorkerConcurrency, int? RetentionMinutes);
+    public sealed record UpdateSettingsRequest(bool? AllowCustomCheck, int? WorkerConcurrency, int? RetentionMinutes, bool? PackageReviewRequired);
 
     public static void MapAdminOpsEndpoints(this IEndpointRouteBuilder app)
     {
@@ -72,6 +74,7 @@ public static class AdminOpsEndpoints
         group.MapGet("/status", GetStatus);
         group.MapGet("/stats", GetStats);
         group.MapPost("/packages/{slug}/versions/{version}/unpublish", Unpublish);
+        group.MapPost("/packages/{slug}/versions/{version}/approve", Approve);
     }
 
     private static IResult GetSettings(PlatformSettingsStore store, ImageWhitelist whitelist)
@@ -82,6 +85,7 @@ public static class AdminOpsEndpoints
             allowCustomCheck = s.AllowCustomCheck,
             workerConcurrency = s.WorkerConcurrency,
             retentionMinutes = s.RetentionMinutes,
+            packageReviewRequired = s.PackageReviewRequired,
             imageWhitelist = whitelist.Images,
             imageWhitelistReadonly = true,
             updatedAt = s.UpdatedAt,
@@ -104,6 +108,7 @@ public static class AdminOpsEndpoints
         if (req.AllowCustomCheck is { } ac) s.AllowCustomCheck = ac;
         if (req.WorkerConcurrency is { } wc2) s.WorkerConcurrency = wc2;
         if (req.RetentionMinutes is { } rm2) s.RetentionMinutes = rm2;
+        if (req.PackageReviewRequired is { } pr) s.PackageReviewRequired = pr;
         var now = DateTimeOffset.UtcNow;
         s.UpdatedAt = now;
         store.Save(s);
@@ -113,7 +118,7 @@ public static class AdminOpsEndpoints
             ActorUserId = me.Id,
             Action = "platform_settings_updated",
             TargetType = "platform_settings",
-            Detail = JsonDocument.Parse(JsonSerializer.Serialize(new { s.AllowCustomCheck, s.WorkerConcurrency, s.RetentionMinutes })),
+            Detail = JsonDocument.Parse(JsonSerializer.Serialize(new { s.AllowCustomCheck, s.WorkerConcurrency, s.RetentionMinutes, s.PackageReviewRequired })),
         });
         await db.SaveChangesAsync();
         return Results.Json(new
@@ -121,7 +126,53 @@ public static class AdminOpsEndpoints
             allowCustomCheck = s.AllowCustomCheck,
             workerConcurrency = s.WorkerConcurrency,
             retentionMinutes = s.RetentionMinutes,
+            packageReviewRequired = s.PackageReviewRequired,
             updatedAt = s.UpdatedAt,
+        });
+    }
+
+    private static async Task<IResult> Approve(
+        string slug, string version, HttpContext ctx, DtpDbContext db)
+    {
+        var me = CurrentUser.Require(ctx);
+        var task = await db.Tasks.FirstOrDefaultAsync(t => t.Slug == slug);
+        var versionEntity = task is null
+            ? null
+            : await db.TaskVersions.FirstOrDefaultAsync(v => v.TaskId == task.Id && v.Version == version);
+        if (task is null || versionEntity is null)
+        {
+            return ApiResults.NotFound("package_not_found", "实验包版本不存在");
+        }
+        if (versionEntity.State != TaskState.Trial)
+        {
+            return ApiResults.Conflict("invalid_state", "只有试运行状态的版本可以审核");
+        }
+        if (versionEntity.TrialPassedAt is null)
+        {
+            return ApiResults.Conflict("trial_not_passed", "试运行尚未以 100% 完成度通过，不能审核通过");
+        }
+        if (versionEntity.ReviewedAt is null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            versionEntity.ReviewedAt = now;
+            versionEntity.ReviewedBy = me.Id;
+            db.PlatformEvents.Add(new PlatformEvent
+            {
+                OccurredAt = now,
+                ActorUserId = me.Id,
+                Action = "package.approve",
+                TargetType = "task",
+                TargetId = task.Id.ToString(),
+                Detail = JsonSerializer.SerializeToDocument(new { slug, version }),
+            });
+            await db.SaveChangesAsync();
+        }
+        return Results.Json(new
+        {
+            taskSlug = slug,
+            version,
+            reviewedAt = versionEntity.ReviewedAt,
+            reviewedBy = versionEntity.ReviewedBy,
         });
     }
 
@@ -299,9 +350,10 @@ public static class PublishingQueryEndpoints
         group.MapGet("/me/stats", GetMyStats);
     }
 
-    private static async Task<IResult> ListMyPackages(HttpContext ctx, DtpDbContext db)
+    private static async Task<IResult> ListMyPackages(HttpContext ctx, DtpDbContext db, PlatformSettingsStore settingsStore)
     {
         var me = CurrentUser.Require(ctx);
+        var reviewRequired = settingsStore.Load().PackageReviewRequired;
         var tasks = await db.Tasks.AsNoTracking()
             .Where(t => me.IsAdmin || t.AuthorUserId == me.Id)
             .Include(t => t.Scenario)
@@ -334,6 +386,9 @@ public static class PublishingQueryEndpoints
                 state = v.State.ToString().ToLowerInvariant(),
                 checkpointCount = v.CheckpointCount,
                 trialPassedAt = v.TrialPassedAt,
+                reviewedAt = v.ReviewedAt,
+                reviewedBy = v.ReviewedBy,
+                reviewRequired,
                 publishedAt = v.PublishedAt,
                 archivedAt = v.ArchivedAt,
                 trial = latestTrial.TryGetValue(v.Id, out var ta)

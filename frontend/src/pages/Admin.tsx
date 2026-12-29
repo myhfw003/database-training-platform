@@ -143,6 +143,7 @@ type Settings = {
   allowCustomCheck: boolean;
   workerConcurrency: number;
   retentionMinutes: number;
+  packageReviewRequired: boolean;
   imageWhitelist: string[];
   updatedAt: string | null;
 };
@@ -153,6 +154,7 @@ export function AdminSettingsPage() {
   const [allowCustomCheck, setAllowCustomCheck] = useState(false);
   const [workerConcurrency, setWorkerConcurrency] = useState(5);
   const [retentionMinutes, setRetentionMinutes] = useState(180);
+  const [packageReviewRequired, setPackageReviewRequired] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -162,6 +164,7 @@ export function AdminSettingsPage() {
       setAllowCustomCheck(data.allowCustomCheck);
       setWorkerConcurrency(data.workerConcurrency);
       setRetentionMinutes(data.retentionMinutes);
+      setPackageReviewRequired(data.packageReviewRequired);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败');
     }
@@ -179,7 +182,7 @@ export function AdminSettingsPage() {
       onOk: async () => {
         setSaving(true);
         try {
-          await putJson('/api/v1/admin/settings', { allowCustomCheck, workerConcurrency, retentionMinutes });
+          await putJson('/api/v1/admin/settings', { allowCustomCheck, workerConcurrency, retentionMinutes, packageReviewRequired });
           message.success('已保存');
           await load();
         } catch (e) {
@@ -205,6 +208,9 @@ export function AdminSettingsPage() {
           </Form.Item>
           <Form.Item label="终态保留期（分钟）">
             <InputNumber min={5} max={1440} value={retentionMinutes} onChange={(v) => setRetentionMinutes(v ?? 180)} />
+          </Form.Item>
+          <Form.Item label="上传任务包需管理员审核" extra="开启后，用户上传的版本须先通过试运行（100%）并由管理员在“实验包列表”中审核通过，作者才能发布">
+            <Switch checked={packageReviewRequired} onChange={setPackageReviewRequired} />
           </Form.Item>
           <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
         </Form>
@@ -320,7 +326,10 @@ type AdminPackageRow = {
   slug: string;
   scenario: { slug: string; name: string };
   activeVersionId: number | null;
-  versions: { version: string; title: string; state: string; trialPassedAt: string | null; publishedAt: string | null }[];
+  versions: {
+    version: string; title: string; state: string; trialPassedAt: string | null;
+    reviewedAt: string | null; reviewedBy: number | null; reviewRequired: boolean; publishedAt: string | null;
+  }[];
 };
 
 const pkgStateText: Record<string, string> = { published: '已发布', trial: '试运行', deprecated: '已下线', draft: '草稿' };
@@ -365,6 +374,23 @@ export function AdminLabsPage() {
           await load();
         } catch (e) {
           message.error(e instanceof Error ? e.message : '下线失败');
+        }
+      },
+    });
+  };
+
+  const approve = (slug: string, version: string) => {
+    modal.confirm({
+      title: `审核通过 ${slug} ${version}？`,
+      content: '审核通过后作者即可发布该版本；请确认已了解该实验包的检查点与参考解答内容。',
+      okText: '审核通过',
+      onOk: async () => {
+        try {
+          await postJson(`/api/v1/admin/packages/${slug}/versions/${version}/approve`, {});
+          message.success('已审核通过');
+          await load();
+        } catch (e) {
+          message.error(e instanceof Error ? e.message : '审核失败');
         }
       },
     });
@@ -419,6 +445,18 @@ export function AdminLabsPage() {
             { title: '版本', dataIndex: 'version', width: 90 },
             { title: '场景', dataIndex: 'scenarioName', width: 120 },
             { title: '状态', width: 100, render: (_, r) => <Tag color={pkgStateColor[r.state]}>{pkgStateText[r.state] ?? r.state}</Tag> },
+            {
+              title: '审核',
+              width: 100,
+              render: (_, r) =>
+                r.reviewedAt ? (
+                  <Tag color="success">已审核</Tag>
+                ) : r.state === 'trial' && r.trialPassedAt && r.reviewRequired ? (
+                  <Button size="small" type="primary" onClick={() => approve(r.slug, r.version)}>审核通过</Button>
+                ) : (
+                  <span style={{ color: '#999' }}>—</span>
+                ),
+            },
             {
               title: '操作',
               width: 120,

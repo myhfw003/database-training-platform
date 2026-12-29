@@ -113,6 +113,8 @@ public sealed class AttemptOrchestrator(
                     env["POSTGRES_PASSWORD"] = password;
                     env["POSTGRES_DB"] = database;
                     env["POSTGRES_HOST_AUTH_METHOD"] = "scram-sha-256";
+                    // 公测 P0：数据目录放到容器可写层（受 --storage-opt size 配额约束），规避镜像 VOLUME 挂匿名卷绕过配额
+                    env["PGDATA"] = "/var/lib/postgresql/data-layer";
                 }
 
                 var containerName = SandboxPaths.ContainerName(attemptId, spec.Role);
@@ -125,14 +127,18 @@ public sealed class AttemptOrchestrator(
                 {
                     cmd = ["bash", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"];
                 }
-                else if (spec.Engine == "mysql" && topology == "mysql-replication")
+                else if (spec.Engine == "mysql")
                 {
-                    // MySQL 默认 server_id=1，主从必须不同，否则 IO 线程直接报 equal server ids
-                    cmd = [spec.Role == "master" ? "--server-id=1" : "--server-id=2"];
+                    // 公测 P0：数据目录移入容器可写层（受 --storage-opt size 配额约束），规避镜像 VOLUME 挂匿名卷绕过配额
+                    // 禁用 native AIO：宿主机 fs.aio-max-nr 默认 65536，约 20 个 mysqld 实例即耗尽，并发扩容时报 io_setup() EAGAIN 启动失败
+                    cmd = topology == "mysql-replication"
+                        // MySQL 默认 server_id=1，主从必须不同，否则 IO 线程直接报 equal server ids
+                        ? [spec.Role == "master" ? "--server-id=1" : "--server-id=2", "--datadir=/var/lib/mysql-data", "--innodb-use-native-aio=0"]
+                        : ["--datadir=/var/lib/mysql-data", "--innodb-use-native-aio=0"];
                 }
                 var handle = await docker.CreateAndStartAsync(new SandboxContainerSpec(
                     attemptId, info.UserId, info.TaskId, spec.Role, spec.Image, containerName, networkName, workspaceDir, env,
-                    memoryMiB, cpuCores, _sandbox.PidsLimit, cmd), ct);
+                    memoryMiB, cpuCores, _sandbox.PidsLimit, cmd, _sandbox.DiskLimitMiB), ct);
                 await store.UpsertContainerAsync(attemptId, spec.Role, containerName, handle.ContainerId, networkName, "created", ct);
                 var ip = await WaitForIpAsync(handle.ContainerId, networkName, ct);
                 handles[spec.Role] = (handle, ip);
