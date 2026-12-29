@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Space, Tag, Typography } from 'antd';
 import { runMockCommand, type TerminalFile } from '../mocks/data';
+import BackupFlow from './diagrams/BackupFlow';
 
 const PROMPT = '[student@dtp-primary /workspace]$ ';
 
@@ -11,6 +12,7 @@ export default function TerminalPane({ onNewFile }: { onNewFile: (f: TerminalFil
     '',
   ]);
   const [input, setInput] = useState('');
+  const [backups, setBackups] = useState<TerminalFile[]>([]);
   const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,15 +26,19 @@ export default function TerminalPane({ onNewFile }: { onNewFile: (f: TerminalFil
     const { output, newFile } = runMockCommand(cmd);
     if (output) next.push(...output.split('\n'));
     setLines(next);
-    if (newFile) onNewFile(newFile);
+    if (newFile) {
+      onNewFile(newFile);
+      setBackups((b) => (b.some((x) => x.path === newFile.path) ? b : [...b, newFile]));
+    }
   };
 
   return (
     <div>
-      <Space style={{ marginBottom: 10 }}>
+      <Space style={{ marginBottom: 10 }} wrap>
         <Typography.Text type="secondary">角色</Typography.Text>
         <Tag color="blue">primary</Tag>
         <Typography.Text type="secondary">容器 dtp-a128-primary</Typography.Text>
+        <span className="feature-chip">工具箱：mysql / mysqldump / psql / pg_dump</span>
       </Space>
       <div className="terminal" ref={boxRef}>
         {lines.join('\n')}
@@ -49,6 +55,9 @@ export default function TerminalPane({ onNewFile }: { onNewFile: (f: TerminalFil
           placeholder="输入命令后回车"
         />
       </div>
+      {backups.map((f) => (
+        <BackupFlow key={f.path} file={f} />
+      ))}
     </div>
   );
 }

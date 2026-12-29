@@ -90,9 +90,9 @@ function buildDdl(
 export default function ErCanvas() {
   const [entities, setEntities] = useState(INITIAL_ENTITIES);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
-    { id: 'e1', position: { x: 20, y: 60 }, data: { label: labelOf('customers', INITIAL_ENTITIES.e1.attrs) } },
-    { id: 'e2', position: { x: 320, y: 40 }, data: { label: labelOf('invoices', INITIAL_ENTITIES.e2.attrs) } },
-    { id: 'e3', position: { x: 620, y: 120 }, data: { label: labelOf('invoice_items', INITIAL_ENTITIES.e3.attrs) } },
+    { id: 'e1', className: 'er-node', position: { x: 20, y: 60 }, data: { label: labelOf('customers', INITIAL_ENTITIES.e1.attrs) } },
+    { id: 'e2', className: 'er-node', position: { x: 320, y: 40 }, data: { label: labelOf('invoices', INITIAL_ENTITIES.e2.attrs) } },
+    { id: 'e3', className: 'er-node', position: { x: 620, y: 120 }, data: { label: labelOf('invoice_items', INITIAL_ENTITIES.e3.attrs) } },
   ]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([
     { id: 'r1', source: 'e1', target: 'e2', label: '1:N' },
@@ -124,6 +124,7 @@ export default function ErCanvas() {
       ...ns,
       {
         id,
+        className: 'er-node',
         position: { x: 60 + ((ns.length * 180) % 480), y: 260 },
         data: { label: labelOf(name, attrs) },
       },
@@ -146,7 +147,7 @@ export default function ErCanvas() {
     setEntities((prev) => ({ ...prev, [id]: { name, attrs } }));
     setNodes((ns) => [
       ...ns,
-      { id, position: { x: 340, y: 300 }, data: { label: labelOf(name, attrs) } },
+      { id, className: 'er-node', position: { x: 340, y: 300 }, data: { label: labelOf(name, attrs) } },
     ]);
     setEdges((es) => [...es, { id: 'r3', source: 'e2', target: 'e4', label: '1:N' }]);
     message.success('已从数据库导入 1 张表：shipments');
@@ -184,7 +185,7 @@ export default function ErCanvas() {
       </Space>
 
       <div style={{ display: 'flex', gap: 12 }}>
-        <div style={{ flex: 1, height: 460, border: '1px solid #f0f0f0', borderRadius: 6 }}>
+        <div style={{ flex: 1, height: 460, border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden', background: '#081226' }}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -195,7 +196,7 @@ export default function ErCanvas() {
             onPaneClick={() => setSelectedId(null)}
             fitView
           >
-            <Background />
+            <Background color="#1b3154" gap={26} />
             <Controls />
           </ReactFlow>
         </div>
@@ -240,7 +241,7 @@ export default function ErCanvas() {
         }
         width={640}
       >
-        <pre className="mono" style={{ background: '#f6f8fa', padding: 12, borderRadius: 6, maxHeight: 360, overflow: 'auto' }}>
+        <pre className="mono" style={{ background: '#071120', color: '#cfe0ff', border: '1px solid #1b3154', padding: 12, borderRadius: 8, maxHeight: 360, overflow: 'auto' }}>
           {ddl}
         </pre>
       </Modal>
