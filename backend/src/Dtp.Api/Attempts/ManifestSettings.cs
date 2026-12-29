@@ -68,8 +68,39 @@ public static class ManifestSettings
         _ => [],
     };
 
-    /// <summary>M2 只支持 single；其余拓扑在 M5 接入。</summary>
-    public static bool IsSupportedTopology(string topology) => topology == "single";
+    /// <summary>M5 起支持全部已知拓扑（single / mysql-replication / pg-replication / migration）。</summary>
+    public static bool IsSupportedTopology(string topology) => IsKnownTopology(topology);
+
+    /// <summary>按拓扑解析每个角色使用的引擎与镜像（04 §6.1）：migration 从 roles.{source,target} 读取，其余继承 db。</summary>
+    public static (string Role, string Engine, string Image)[] RoleSpecs(JsonElement manifest, string topology)
+    {
+        var engine = DbEngine(manifest)?.ToLowerInvariant() ?? "";
+        var image = DbImage(manifest) ?? "";
+        return topology switch
+        {
+            "single" => [("primary", engine, image)],
+            "mysql-replication" => [("master", "mysql", image), ("replica", "mysql", image)],
+            "pg-replication" => [("primary", "postgresql", image), ("standby", "postgresql", image)],
+            "migration" => new (string Role, string Engine, string Image)[]
+            {
+                ("source", RoleField(manifest, "source", "engine")?.ToLowerInvariant() ?? "", RoleField(manifest, "source", "image") ?? ""),
+                ("target", RoleField(manifest, "target", "engine")?.ToLowerInvariant() ?? "", RoleField(manifest, "target", "image") ?? ""),
+            },
+            _ => [],
+        };
+    }
+
+    public static string? RoleField(JsonElement manifest, string role, string prop)
+    {
+        if (manifest.ValueKind == JsonValueKind.Object
+            && manifest.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Object
+            && roles.TryGetProperty(role, out var r) && r.ValueKind == JsonValueKind.Object
+            && r.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.String)
+        {
+            return p.GetString();
+        }
+        return null;
+    }
 
     public static bool IsKnownTopology(string topology) => RolesFor(topology).Length > 0;
 

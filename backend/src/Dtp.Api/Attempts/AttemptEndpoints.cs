@@ -30,6 +30,7 @@ public static class AttemptEndpoints
         group.MapPost("/{id:long}/end", EndAttempt);
         group.MapPost("/{id:long}/terminal-ticket", CreateTerminalTicket);
         group.MapPost("/{id:long}/sql", ExecuteSql);
+        group.MapPost("/{id:long}/rebuild-replica", RebuildReplica);
         group.MapGet("/{id:long}/files", ListFiles);
         group.MapGet("/{id:long}/files/{**path}", DownloadFile);
     }
@@ -62,15 +63,13 @@ public static class AttemptEndpoints
 
         if (!ManifestSettings.IsSupportedTopology(version.Topology))
         {
-            return ApiResults.BadRequest("topology_not_supported",
-                ManifestSettings.IsKnownTopology(version.Topology)
-                    ? "当前版本仅支持单库（single）拓扑实验，多节点拓扑将在后续版本开放"
-                    : "实验的拓扑声明无效");
+            return ApiResults.BadRequest("topology_not_supported", "实验的拓扑声明无效");
         }
 
         var manifest = version.Manifest.RootElement;
-        var image = ManifestSettings.DbImage(manifest);
-        if (string.IsNullOrWhiteSpace(image) || !whitelist.IsAllowed(image))
+        var roleSpecs = ManifestSettings.RoleSpecs(manifest, version.Topology);
+        if (roleSpecs.Length == 0
+            || roleSpecs.Any(r => string.IsNullOrWhiteSpace(r.Image) || !whitelist.IsAllowed(r.Image)))
         {
             return ApiResults.BadRequest("image_not_allowed", "实验声明的数据库镜像不在平台白名单中");
         }
@@ -232,6 +231,35 @@ public static class AttemptEndpoints
                 },
             containers,
         });
+    }
+
+    private static async Task<IResult> RebuildReplica(long id, HttpContext ctx, DtpDbContext db)
+    {
+        var me = CurrentUser.Require(ctx);
+        var attempt = await db.Attempts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id);
+        if (attempt is null || (attempt.UserId != me.Id && !me.IsAdmin))
+        {
+            return ApiResults.NotFound("attempt_not_found", "实验尝试不存在");
+        }
+        if (attempt.Status is not (AttemptStatus.Ready or AttemptStatus.Active))
+        {
+            return ApiResults.Conflict("attempt_not_running", "实验尚未就绪或已结束");
+        }
+        var version = await db.TaskVersions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == attempt.TaskVersionId);
+        var topology = version?.Topology ?? "";
+        if (topology is not ("mysql-replication" or "pg-replication"))
+        {
+            return ApiResults.BadRequest("rebuild_not_supported", "只有主从复制拓扑支持重建从库");
+        }
+        var hasPending = await db.AttemptJobs.AnyAsync(j =>
+            j.AttemptId == id && j.JobType == JobType.RebuildReplica
+            && (j.Status == JobStatus.Pending || j.Status == JobStatus.Leased));
+        if (!hasPending)
+        {
+            db.AttemptJobs.Add(AttemptJobs.CreateRebuildReplica(id, DateTimeOffset.UtcNow));
+            await db.SaveChangesAsync();
+        }
+        return Results.Json(new { status = "queued" }, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static async Task<IResult> EndAttempt(

@@ -47,13 +47,28 @@ public class ManifestSettingsTests
     }
 
     [Fact]
-    public void Only_single_topology_is_enabled_in_m2()
+    public void All_known_topologies_are_supported_from_m5()
     {
         Assert.True(ManifestSettings.IsSupportedTopology("single"));
-        Assert.False(ManifestSettings.IsSupportedTopology("migration"));
-        Assert.False(ManifestSettings.IsSupportedTopology("mysql-replication"));
-        Assert.False(ManifestSettings.IsSupportedTopology("pg-replication"));
-        Assert.True(ManifestSettings.IsKnownTopology("pg-replication"));
+        Assert.True(ManifestSettings.IsSupportedTopology("migration"));
+        Assert.True(ManifestSettings.IsSupportedTopology("mysql-replication"));
+        Assert.True(ManifestSettings.IsSupportedTopology("pg-replication"));
+        Assert.False(ManifestSettings.IsSupportedTopology("unknown"));
         Assert.False(ManifestSettings.IsKnownTopology("unknown"));
+    }
+
+    [Fact]
+    public void Role_specs_resolve_images_from_db_or_roles_map()
+    {
+        using var single = JsonDocument.Parse("""{"db":{"engine":"mysql","image":"mysql:8.4"}}""");
+        Assert.Equal([("primary", "mysql", "mysql:8.4")], ManifestSettings.RoleSpecs(single.RootElement, "single"));
+
+        using var pgRep = JsonDocument.Parse("""{"db":{"engine":"postgresql","image":"postgres:18"}}""");
+        Assert.Equal([("primary", "postgresql", "postgres:18"), ("standby", "postgresql", "postgres:18")],
+            ManifestSettings.RoleSpecs(pgRep.RootElement, "pg-replication"));
+
+        using var mig = JsonDocument.Parse("""{"db":{"engine":"both"},"roles":{"source":{"engine":"mysql","image":"mysql:8.4"},"target":{"engine":"postgresql","image":"postgres:18"}}}""");
+        Assert.Equal([("source", "mysql", "mysql:8.4"), ("target", "postgresql", "postgres:18")],
+            ManifestSettings.RoleSpecs(mig.RootElement, "migration"));
     }
 }

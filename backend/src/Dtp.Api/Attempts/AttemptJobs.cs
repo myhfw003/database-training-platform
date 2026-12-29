@@ -20,6 +20,19 @@ public static class AttemptJobs
         CreatedAt = now,
     };
 
+    public static AttemptJob CreateRebuildReplica(long attemptId, DateTimeOffset now) => new()
+    {
+        AttemptId = attemptId,
+        JobType = JobType.RebuildReplica,
+        Payload = JsonDocument.Parse("{}"),
+        Status = JobStatus.Pending,
+        Priority = (short)JobTypes.PriorityOf(JobTypes.RebuildReplica),
+        AttemptCount = 0,
+        MaxAttempts = 1,
+        AvailableAt = now,
+        CreatedAt = now,
+    };
+
     public static AttemptJob CreateDestroy(long attemptId, DateTimeOffset now, string reason) => new()
     {
         AttemptId = attemptId,

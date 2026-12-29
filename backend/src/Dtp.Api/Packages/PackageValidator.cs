@@ -160,6 +160,54 @@ public static partial class PackageValidator
         {
             errors.Add($"topology 需为：{string.Join(" / ", KnownTopologies)}");
         }
+        var roles = manifest["roles"] as JsonObject;
+        if (topology is "mysql-replication" or "pg-replication")
+        {
+            var expected = topology == "mysql-replication" ? "mysql" : "postgresql";
+            if (engine != expected) errors.Add($"{topology} 拓扑要求 db.engine 为 {expected}");
+        }
+        else if (topology == "migration")
+        {
+            if (roles is null)
+            {
+                errors.Add("migration 拓扑需要在 roles 中声明 source 与 target 的 engine/image");
+            }
+            else
+            {
+                var engines = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var role in new[] { "source", "target" })
+                {
+                    var r = roles[role] as JsonObject;
+                    var re = StrOf(r?["engine"])?.ToLowerInvariant();
+                    var ri = StrOf(r?["image"]);
+                    if (re is not ("mysql" or "postgresql"))
+                    {
+                        errors.Add($"roles.{role}.engine 需为 mysql / postgresql");
+                    }
+                    else
+                    {
+                        engines.Add(re);
+                    }
+                    if (string.IsNullOrWhiteSpace(ri) || !whitelist.IsAllowed(ri))
+                    {
+                        errors.Add($"roles.{role}.image 不在平台白名单中：{ri}");
+                    }
+                }
+                if (engines.Count == 1) errors.Add("migration 拓扑的 source 与 target 引擎需不同");
+            }
+        }
+        else if (roles is not null)
+        {
+            foreach (var (roleName, node) in roles)
+            {
+                if (node is not JsonObject ro) continue;
+                var ri = StrOf(ro["image"]);
+                if (!string.IsNullOrWhiteSpace(ri) && !whitelist.IsAllowed(ri))
+                {
+                    errors.Add($"roles.{roleName}.image 不在平台白名单中：{ri}");
+                }
+            }
+        }
 
         // params
         var paramNames = new HashSet<string>(StringComparer.Ordinal);
@@ -315,6 +363,39 @@ public static partial class PackageValidator
         if (manifest["topologySetup"] is not null && manifest["topologySetup"] is not JsonArray)
         {
             errors.Add("topologySetup 需为数组");
+        }
+        else if (manifest["topologySetup"] is JsonArray topoSetup)
+        {
+            var topoRoles = topology switch
+            {
+                "single" => new[] { "primary" },
+                "mysql-replication" => ["master", "replica"],
+                "pg-replication" => ["primary", "standby"],
+                "migration" => ["source", "target"],
+                _ => [],
+            };
+            foreach (var step in topoSetup.OfType<JsonObject>())
+            {
+                var role = StrOf(step["role"]) ?? "primary";
+                if (!topoRoles.Contains(role)) errors.Add($"topologySetup 引用了拓扑 {topology} 中不存在的角色：{role}");
+                var script = StrOf(step["script"]);
+                if (string.IsNullOrWhiteSpace(script))
+                {
+                    errors.Add("topologySetup 步骤缺少 script");
+                }
+                else if (script.StartsWith("builtin:", StringComparison.Ordinal))
+                {
+                    var builtin = script["builtin:".Length..];
+                    if (!Dtp.Shared.Tasks.TopologyContract.BuiltinScripts.Contains(builtin))
+                    {
+                        errors.Add($"未知内置拓扑脚本：{builtin}");
+                    }
+                }
+                else if (!script.Contains("${", StringComparison.Ordinal) && !packageFiles.ContainsKey(script))
+                {
+                    errors.Add($"topologySetup 引用的文件不存在：{script}");
+                }
+            }
         }
         if (manifest["injections"] is JsonArray injections)
         {

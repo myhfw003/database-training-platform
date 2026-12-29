@@ -1,0 +1,15 @@
+# 沙箱工具箱镜像：供用户终端执行备份/迁移工具（02 §4.3、08 M5）
+# 构建需要外网 apt 源；离线部署时在构建机执行 pack-offline.sh 一并打包
+FROM debian:trixie-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        bash coreutils procps less vim-tiny \
+        default-mysql-client mariadb-client \
+        postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -s /bin/bash trainee
+USER trainee
+WORKDIR /workspace
+CMD ["sleep", "infinity"]

@@ -11,13 +11,14 @@ using Microsoft.Extensions.Options;
 namespace Dtp.Worker.Orchestration;
 
 /// <summary>
-/// 任务包初始化（04 §6.4、§6.5）：解包 files（排除 solution）→ init SQL → seedData 生成器写入并记录真值。
+/// 任务包初始化（04 §6.4、§6.5）：解包 files（排除 solution）→ topologySetup → init SQL → seedData 生成器写入并记录真值 → 故障注入。
 /// 之后才向 API 报告 ready，保证用户拿到环境时数据已就绪。
 /// </summary>
 public sealed class PackageProvisioner(
     WorkerStore store,
     SandboxDbClient db,
     SandboxRegistry registry,
+    DockerSandboxClient docker,
     FaultInjector faultInjector,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<PackageProvisioner> logger)
@@ -40,12 +41,14 @@ public sealed class PackageProvisioner(
         }
 
         var packageRoot = ExtractPackage(info);
+        // 04 §6.5：topologySetup → init → seedData → injections → Ready
+        await RunTopologySetupAsync(info, manifest, parameters, ct);
         if (packageRoot is not null)
         {
             await RunInitAsync(info, manifest, parameters, ct);
             await RunSeedAsync(info, manifest, parameters, packageRoot, ct);
         }
-        else if (HasAny(manifest, "init") || HasAny(manifest, "seedData") || HasAny(manifest, "injections"))
+        else if (HasAny(manifest, "init") || HasAny(manifest, "seedData"))
         {
             throw new InvalidOperationException($"任务包文件缺失：{info.PackageObjectKey}");
         }
@@ -77,7 +80,8 @@ public sealed class PackageProvisioner(
             if (!(normalized.StartsWith("files/init/", StringComparison.Ordinal)
                   || normalized.StartsWith("files/seed/", StringComparison.Ordinal)
                   || normalized.StartsWith("files/checks/", StringComparison.Ordinal)
-                  || normalized.StartsWith("files/injections/", StringComparison.Ordinal)))
+                  || normalized.StartsWith("files/injections/", StringComparison.Ordinal)
+                  || normalized.StartsWith("files/topology/", StringComparison.Ordinal)))
             {
                 continue;
             }
@@ -87,6 +91,77 @@ public sealed class PackageProvisioner(
             entry.ExtractToFile(dest, overwrite: true);
         }
         return target;
+    }
+
+    private async Task RunTopologySetupAsync(AttemptProvisionInfo info, JsonElement manifest, JsonObject parameters, CancellationToken ct)
+    {
+        if (!manifest.TryGetProperty("topologySetup", out var setup) || setup.ValueKind != JsonValueKind.Array) return;
+        foreach (var step in setup.EnumerateArray())
+        {
+            var role = step.TryGetProperty("role", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString()! : "primary";
+            var timeout = Math.Clamp(step.TryGetProperty("timeoutSeconds", out var t) && t.TryGetInt32(out var tv) ? tv : 180, 1, 600);
+            var scriptRef = step.TryGetProperty("script", out var sc) && sc.ValueKind == JsonValueKind.String ? sc.GetString() : null;
+            if (string.IsNullOrWhiteSpace(scriptRef)) throw new InvalidOperationException("topologySetup 步骤缺少 script");
+            if (!registry.TryGetRole(info.AttemptId, role, out var session))
+            {
+                throw new InvalidOperationException($"topologySetup 引用未知角色：{role}");
+            }
+
+            string name;
+            string script;
+            if (scriptRef.StartsWith("builtin:", StringComparison.Ordinal))
+            {
+                name = scriptRef["builtin:".Length..];
+                script = TopologyScripts.Get(name) ?? throw new InvalidOperationException($"未知内置拓扑脚本：{name}");
+            }
+            else
+            {
+                var path = ResolvePackageFile(info, scriptRef);
+                if (path is null || !File.Exists(path)) throw new InvalidOperationException($"topologySetup 脚本不存在：{scriptRef}");
+                script = PlaceholderRenderer.Render(await File.ReadAllTextAsync(path, ct), parameters);
+                name = Path.GetFileNameWithoutExtension(scriptRef);
+            }
+
+            var args = BuildTopologyArgs(info.AttemptId, role, session);
+            logger.LogInformation("attempt {AttemptId} topologySetup {Script} on {Role}", info.AttemptId, name, role);
+            await TopologyScripts.RunAsync(docker, _sandbox, info.AttemptId, session, name, script, args, timeout, ct);
+        }
+
+        // 拓扑脚本可能启动了此前未运行的从库（pg-reset-standby），确认所有角色可连接
+        var sessions = registry.Get(info.AttemptId);
+        if (sessions is null) return;
+        foreach (var session in sessions.Values)
+        {
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(60);
+            Exception? last = null;
+            while (true)
+            {
+                try
+                {
+                    await db.ExecuteAsync(session, "SELECT 1", TimeSpan.FromSeconds(3), ct);
+                    break;
+                }
+                catch (SandboxDbException ex)
+                {
+                    last = ex;
+                    if (DateTimeOffset.UtcNow >= deadline) throw new InvalidOperationException($"拓扑角色 {session.Role} 在 60 秒内未就绪：{last.Message}");
+                    await Task.Delay(1000, ct);
+                }
+            }
+        }
+    }
+
+    private string[] BuildTopologyArgs(long attemptId, string role, SandboxRoleSession session)
+    {
+        var sessions = registry.Get(attemptId);
+        SandboxRoleSession? Peer(string peerRole) =>
+            sessions is not null && sessions.TryGetValue(peerRole, out var s) ? s : null;
+        return role switch
+        {
+            "replica" => Peer("master") is { } master ? [master.IpAddress, master.RootPassword] : [session.IpAddress, session.RootPassword],
+            "standby" => Peer("primary") is { } primary ? [primary.IpAddress, primary.RootPassword, primary.Port.ToString()] : [session.IpAddress, session.RootPassword, session.Port.ToString()],
+            _ => [session.RootPassword],
+        };
     }
 
     private async Task RunInitAsync(AttemptProvisionInfo info, JsonElement manifest, JsonObject parameters, CancellationToken ct)

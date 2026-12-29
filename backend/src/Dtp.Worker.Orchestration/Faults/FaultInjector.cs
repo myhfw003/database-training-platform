@@ -68,7 +68,10 @@ public sealed partial class FaultInjector(
                     await InjectContainerAsync(info, inj, faultId, requiresFile, parameters, packageRoot, session, p, timeout, ct);
                     break;
                 case "control":
-                    await InjectControlAsync(faultId, session, p, timeout, ct);
+                    await InjectControlAsync(info, faultId, session, p, timeout, ct);
+                    break;
+                case "replication":
+                    await InjectReplicationAsync(info, faultId, session, p, timeout, ct);
                     break;
                 default:
                     throw new NotSupportedException($"故障 {faultId} 的执行器 {executor} 在 M4 尚未实现（随 M5 复制/迁移拓扑接入）");
@@ -165,16 +168,42 @@ public sealed partial class FaultInjector(
                 return;
             }
             case "OPS-DATA-DIR-CORRUPT":
-                throw new NotSupportedException("OPS-DATA-DIR-CORRUPT 需在数据库停止状态下写入数据文件，M4 暂未实现（随 M5 补齐）");
+                throw new NotSupportedException("OPS-DATA-DIR-CORRUPT 需在数据库停止状态下写入数据文件，暂未实现");
             default:
+                if (faultId.StartsWith("MIG-", StringComparison.Ordinal) || faultId.StartsWith("REP-", StringComparison.Ordinal))
+                {
+                    await InjectMigRepContainerAsync(info, faultId, session, p, timeout, ct);
+                    return;
+                }
                 throw new NotSupportedException($"故障 {faultId} 的 container 注入尚未实现");
         }
     }
 
-    private async Task InjectControlAsync(string faultId, SandboxRoleSession session, Dictionary<string, string> p, int timeout, CancellationToken ct)
+    private async Task InjectControlAsync(AttemptProvisionInfo info, string faultId, SandboxRoleSession session, Dictionary<string, string> p, int timeout, CancellationToken ct)
     {
         switch (faultId)
         {
+            case "REP-MASTER-CRASH":
+            case "REP-REPLICA-CRASH":
+            {
+                var signal = (Get(p, "signal") ?? "KILL").ToUpperInvariant();
+                var script = sendKill(signal, session.Engine);
+                await RunScriptAsync(info, session, faultId, script, [], timeout, ct);
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Min(timeout, 30));
+                while (DateTimeOffset.UtcNow < deadline)
+                {
+                    try
+                    {
+                        await db.ExecuteAsync(session, "SELECT 1", TimeSpan.FromSeconds(2), ct);
+                        await Task.Delay(300, ct);
+                    }
+                    catch (SandboxDbException)
+                    {
+                        return;
+                    }
+                }
+                throw new InvalidOperationException($"{faultId} 注入后数据库仍可连接");
+            }
             case "OPS-SERVICE-STOPPED":
             {
                 // 05 §3：docker stop 目标容器（signal=KILL 时强杀）
@@ -278,6 +307,19 @@ public sealed partial class FaultInjector(
                 : prop.Value.ToString();
         }
         return result;
+    }
+
+    private static string sendKill(string signal, string engine)
+    {
+        if (engine == "mysql")
+        {
+            return signal == "STOP"
+                ? "kill -TERM $(pidof mysqld)"
+                : "kill -KILL $(pidof mysqld)";
+        }
+        return signal == "STOP"
+            ? "su postgres -c 'pg_ctl -D /var/lib/postgresql/data stop -m fast' || true"
+            : "kill -KILL $(head -1 /var/lib/postgresql/data/postmaster.pid)";
     }
 
     private static string? Get(Dictionary<string, string> p, string key) => p.TryGetValue(key, out var v) ? v : null;

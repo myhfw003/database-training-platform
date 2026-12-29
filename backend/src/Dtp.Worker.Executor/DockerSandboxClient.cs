@@ -16,7 +16,8 @@ public sealed record SandboxContainerSpec(
     IReadOnlyDictionary<string, string> Env,
     long MemoryMiB,
     double CpuCores,
-    long PidsLimit);
+    long PidsLimit,
+    IList<string>? Cmd = null);
 
 public sealed record SandboxContainerHandle(string ContainerId, string ContainerName);
 
@@ -148,6 +149,7 @@ public sealed class DockerSandboxClient : IDisposable
         {
             Name = spec.ContainerName,
             Image = spec.Image,
+            Cmd = spec.Cmd,
             Env = spec.Env.Select(kv => $"{kv.Key}={kv.Value}").ToList(),
             Labels = labels,
             WorkingDir = "/workspace",

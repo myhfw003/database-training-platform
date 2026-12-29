@@ -11,8 +11,8 @@ using Npgsql;
 namespace Dtp.Worker.Orchestration;
 
 /// <summary>
-/// 执行 attempt 作业（02 §3.2、§11.1）：single 拓扑的建网络/起容器/等待就绪/销毁。
-/// 其他拓扑在 M5 接入；evaluate 在 M3 接入。
+/// 执行 attempt 作业（02 §3.2、§11.1）：按拓扑模板建网络/起容器/等待就绪/销毁/重建从库。
+/// 支持 single、mysql-replication、pg-replication、migration；evaluate 在 M3 接入。
 /// </summary>
 public sealed class AttemptOrchestrator(
     DockerSandboxClient docker,
@@ -35,6 +35,9 @@ public sealed class AttemptOrchestrator(
                 break;
             case JobTypes.Destroy:
                 await HandleDestroyAsync(lease.AttemptId, ct);
+                break;
+            case JobTypes.RebuildReplica:
+                await HandleRebuildReplicaAsync(lease.AttemptId, ct);
                 break;
             case JobTypes.Evaluate:
                 var trigger = EvaluateQueuePayloadTrigger(lease.Payload);
@@ -65,19 +68,14 @@ public sealed class AttemptOrchestrator(
         {
             using var manifest = JsonDocument.Parse(info.ManifestJson);
             var root = manifest.RootElement;
-            var engine = ReadString(root, "db", "engine")?.ToLowerInvariant();
-            var image = ReadString(root, "db", "image");
-            if (engine is not ("mysql" or "postgresql") || string.IsNullOrWhiteSpace(image))
+            var topology = ReadTopLevelString(root, "topology") ?? info.Topology;
+            var roleSpecs = BuildRoleSpecs(root, topology);
+            foreach (var spec in roleSpecs)
             {
-                throw new InvalidOperationException("任务包未声明有效的 db.engine / db.image");
-            }
-            if (info.Topology != "single")
-            {
-                throw new NotSupportedException($"拓扑 {info.Topology} 在 M2 尚未支持");
-            }
-            if (!await docker.ImageExistsAsync(image, ct))
-            {
-                throw new InvalidOperationException($"镜像 {image} 不存在于宿主机，请联系管理员导入镜像");
+                if (!await docker.ImageExistsAsync(spec.Image, ct))
+                {
+                    throw new InvalidOperationException($"镜像 {spec.Image} 不存在于宿主机，请联系管理员导入镜像");
+                }
             }
 
             var workspaceDir = SandboxPaths.WorkspaceDir(_sandbox.DataDir, attemptId);
@@ -92,47 +90,68 @@ public sealed class AttemptOrchestrator(
 
             var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
             const string database = "training";
-            var env = new Dictionary<string, string>();
-            if (engine == "mysql")
-            {
-                env["MYSQL_ROOT_PASSWORD"] = password;
-                env["MYSQL_ROOT_HOST"] = "%";
-                env["MYSQL_DATABASE"] = database;
-            }
-            else
-            {
-                env["POSTGRES_PASSWORD"] = password;
-                env["POSTGRES_DB"] = database;
-            }
+            var multi = topology != "single";
+            var memoryMiB = ReadInt(root, "limits", "memoryMiB") ?? (multi ? Math.Min(512, _sandbox.MemoryMiB) : _sandbox.MemoryMiB);
+            var cpuCores = ReadDouble(root, "limits", "cpuCores") ?? (multi ? Math.Min(0.5, _sandbox.CpuCores) : _sandbox.CpuCores);
 
-            const string role = "primary";
             var networkName = SandboxPaths.NetworkName(attemptId);
             var networkId = await docker.EnsureNetworkAsync(attemptId, info.UserId, info.TaskId, ct);
             await docker.ConnectSelfToNetworkAsync(networkId, logger, ct);
 
-            var containerName = SandboxPaths.ContainerName(attemptId, role);
-            // 半成品容器（上次重试遗留）先清理
-            await docker.RemoveContainerAsync(containerName, ct);
-            var handle = await docker.CreateAndStartAsync(new SandboxContainerSpec(
-                attemptId, info.UserId, info.TaskId, role, image, containerName, networkName, workspaceDir, env,
-                _sandbox.MemoryMiB, _sandbox.CpuCores, _sandbox.PidsLimit), ct);
-            await store.UpsertContainerAsync(attemptId, role, containerName, handle.ContainerId, networkName, "created", ct);
+            var handles = new Dictionary<string, (SandboxContainerHandle Handle, string Ip)>(StringComparer.Ordinal);
+            foreach (var spec in roleSpecs)
+            {
+                var env = new Dictionary<string, string>();
+                if (spec.Engine == "mysql")
+                {
+                    env["MYSQL_ROOT_PASSWORD"] = password;
+                    env["MYSQL_ROOT_HOST"] = "%";
+                    env["MYSQL_DATABASE"] = database;
+                }
+                else
+                {
+                    env["POSTGRES_PASSWORD"] = password;
+                    env["POSTGRES_DB"] = database;
+                    env["POSTGRES_HOST_AUTH_METHOD"] = "scram-sha-256";
+                }
 
-            var ip = await WaitForIpAsync(handle.ContainerId, networkName, ct);
-            var port = engine == "mysql" ? 3306 : 5432;
-            await WaitForDatabaseAsync(engine, ip, port, password, database, ct);
-            await store.UpsertContainerAsync(attemptId, role, containerName, handle.ContainerId, networkName, "ready", ct);
+                var containerName = SandboxPaths.ContainerName(attemptId, spec.Role);
+                // 半成品容器（上次重试遗留）先清理
+                await docker.RemoveContainerAsync(containerName, ct);
+                // PG 从库先以休眠进程占位，由 pg-reset-standby 脚本 pg_basebackup 后再启动数据库
+                var standby = topology == "pg-replication" && spec.Role == "standby";
+                var cmd = standby
+                    ? (IList<string>)["bash", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"]
+                    : null;
+                var handle = await docker.CreateAndStartAsync(new SandboxContainerSpec(
+                    attemptId, info.UserId, info.TaskId, spec.Role, spec.Image, containerName, networkName, workspaceDir, env,
+                    memoryMiB, cpuCores, _sandbox.PidsLimit, cmd), ct);
+                await store.UpsertContainerAsync(attemptId, spec.Role, containerName, handle.ContainerId, networkName, "created", ct);
+                var ip = await WaitForIpAsync(handle.ContainerId, networkName, ct);
+                handles[spec.Role] = (handle, ip);
+            }
 
-            var session = new SandboxRoleSession(
-                role, containerName, handle.ContainerId, networkName, ip, engine, port,
-                engine == "mysql" ? "root" : "postgres", password, database, image);
-            registry.Set(attemptId, new Dictionary<string, SandboxRoleSession> { [role] = session });
+            var sessions = new Dictionary<string, SandboxRoleSession>(StringComparer.Ordinal);
+            foreach (var spec in roleSpecs)
+            {
+                var (handle, ip) = handles[spec.Role];
+                var port = spec.Engine == "mysql" ? 3306 : 5432;
+                if (!(topology == "pg-replication" && spec.Role == "standby"))
+                {
+                    await WaitForDatabaseAsync(spec.Engine, ip, port, password, database, ct);
+                }
+                await store.UpsertContainerAsync(attemptId, spec.Role, handle.ContainerName, handle.ContainerId, networkName, "ready", ct);
+                sessions[spec.Role] = new SandboxRoleSession(
+                    spec.Role, handle.ContainerName, handle.ContainerId, networkName, ip, spec.Engine, port,
+                    spec.Engine == "mysql" ? "root" : "postgres", password, database, spec.Image);
+            }
+            registry.Set(attemptId, sessions);
 
-            // 04 §6.5：就绪后执行 topologySetup（M5）→ init → seedData，再上报 ready
+            // 04 §6.5：就绪后执行 topologySetup → init → seedData → injections，再上报 ready
             await provisioner.RunAsync(info, ct);
 
             var applied = await events.SendAsync(attemptId, new AttemptEventRequest("ready", "worker", "provisioned"), ct);
-            logger.LogInformation("attempt {AttemptId} provisioned ({Engine} {Image}) applied={Applied}", attemptId, engine, image, applied);
+            logger.LogInformation("attempt {AttemptId} provisioned (topology={Topology}, roles={Roles}) applied={Applied}", attemptId, topology, string.Join(",", roleSpecs.Select(r => $"{r.Role}:{r.Engine}:{r.Image}")), applied);
             if (!applied)
             {
                 // 尝试在准备期间已被结束或失败（正常流程不会发生），清理
@@ -157,6 +176,36 @@ public sealed class AttemptOrchestrator(
             }
             throw;
         }
+    }
+
+    /// <summary>02 §11.6：从库重建作业（先停复制/清数据，再从主库基础备份并重新配置复制）。</summary>
+    private async Task HandleRebuildReplicaAsync(long attemptId, CancellationToken ct)
+    {
+        var info = await store.GetProvisionInfoAsync(attemptId, ct);
+        if (info is null)
+        {
+            logger.LogWarning("attempt {AttemptId} not found for rebuild_replica job", attemptId);
+            return;
+        }
+        var sessions = registry.Get(attemptId)
+                       ?? throw new InvalidOperationException("沙箱会话不存在（Worker 可能已重启），无法重建从库");
+        var (replicaRole, primaryRole, builtin) = info.Topology switch
+        {
+            "mysql-replication" => ("replica", "master", "mysql-rebuild-replica"),
+            "pg-replication" => ("standby", "primary", "pg-reset-standby"),
+            _ => throw new NotSupportedException($"拓扑 {info.Topology} 不支持重建从库"),
+        };
+        if (!sessions.TryGetValue(replicaRole, out var replica) || !sessions.TryGetValue(primaryRole, out var primary))
+        {
+            throw new InvalidOperationException($"拓扑角色会话缺失：{replicaRole}/{primaryRole}");
+        }
+        var script = TopologyScripts.Get(builtin)!;
+        var args = info.Topology == "mysql-replication"
+            ? new[] { primary.IpAddress, primary.RootPassword }
+            : new[] { primary.IpAddress, primary.RootPassword, primary.Port.ToString() };
+        logger.LogInformation("attempt {AttemptId} rebuilding replica via {Builtin}", attemptId, builtin);
+        await TopologyScripts.RunAsync(docker, _sandbox, attemptId, replica, builtin, script, args, 300, ct);
+        logger.LogInformation("attempt {AttemptId} replica rebuilt", attemptId);
     }
 
     private async Task HandleDestroyAsync(long attemptId, CancellationToken ct)
@@ -265,6 +314,87 @@ public sealed class AttemptOrchestrator(
             if (value is "initial" or "operation" or "periodic" or "manual") return value;
         }
         return "operation";
+    }
+
+    private sealed record RoleSpec(string Role, string Engine, string Image);
+
+    private static List<RoleSpec> BuildRoleSpecs(JsonElement root, string topology)
+    {
+        var engine = ReadString(root, "db", "engine")?.ToLowerInvariant();
+        var image = ReadString(root, "db", "image");
+        var list = new List<RoleSpec>();
+        switch (topology)
+        {
+            case "single":
+                if (engine is not ("mysql" or "postgresql") || string.IsNullOrWhiteSpace(image))
+                    throw new InvalidOperationException("任务包未声明有效的 db.engine / db.image");
+                list.Add(new RoleSpec("primary", engine, image));
+                break;
+            case "mysql-replication":
+                if (engine != "mysql" || string.IsNullOrWhiteSpace(image))
+                    throw new InvalidOperationException("mysql-replication 拓扑需要 db.engine=mysql 与 db.image");
+                list.Add(new RoleSpec("master", "mysql", image));
+                list.Add(new RoleSpec("replica", "mysql", image));
+                break;
+            case "pg-replication":
+                if (engine != "postgresql" || string.IsNullOrWhiteSpace(image))
+                    throw new InvalidOperationException("pg-replication 拓扑需要 db.engine=postgresql 与 db.image");
+                list.Add(new RoleSpec("primary", "postgresql", image));
+                list.Add(new RoleSpec("standby", "postgresql", image));
+                break;
+            case "migration":
+                foreach (var role in new[] { "source", "target" })
+                {
+                    var e = ReadRoleString(root, role, "engine")?.ToLowerInvariant();
+                    var i = ReadRoleString(root, role, "image");
+                    if (e is not ("mysql" or "postgresql") || string.IsNullOrWhiteSpace(i))
+                        throw new InvalidOperationException($"migration 拓扑缺少 roles.{role}.engine / image");
+                    list.Add(new RoleSpec(role, e, i));
+                }
+                break;
+            default:
+                throw new NotSupportedException($"拓扑 {topology} 不支持");
+        }
+        return list;
+    }
+
+    private static string? ReadTopLevelString(JsonElement root, string prop) =>
+        root.ValueKind == JsonValueKind.Object && root.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.String
+            ? p.GetString()
+            : null;
+
+    private static string? ReadRoleString(JsonElement root, string role, string prop)
+    {
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("roles", out var roles) && roles.ValueKind == JsonValueKind.Object
+            && roles.TryGetProperty(role, out var r) && r.ValueKind == JsonValueKind.Object
+            && r.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.String)
+        {
+            return p.GetString();
+        }
+        return null;
+    }
+
+    private static int? ReadInt(JsonElement root, string obj, string prop)
+    {
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty(obj, out var o) && o.ValueKind == JsonValueKind.Object
+            && o.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var v))
+        {
+            return v;
+        }
+        return null;
+    }
+
+    private static double? ReadDouble(JsonElement root, string obj, string prop)
+    {
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty(obj, out var o) && o.ValueKind == JsonValueKind.Object
+            && o.TryGetProperty(prop, out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetDouble(out var v))
+        {
+            return v;
+        }
+        return null;
     }
 
     private static string? ReadString(JsonElement root, string obj, string prop)

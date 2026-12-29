@@ -3,7 +3,5 @@
 # 由 API 启动时加载；新增镜像需管理员更新本文件并同步离线包。
 
 mysql:8.4
-
-# 以下两项在 M2/M5 沙箱部署时核实版本后启用：
-# postgres:<沙箱版本>
-# dtp/toolbox:<tag>
+postgres:18
+dtp/toolbox:1.0.0

@@ -175,6 +175,28 @@ public class PackageValidatorTests
     }
 
     [Fact]
+    public void Migration_topology_requires_roles_and_builtin_scripts_are_checked()
+    {
+        var missingRoles = TaskYaml
+            .Replace("engine: mysql\n  image: mysql:8.4\n  topology: single", "engine: both\n  topology: migration")
+            .Replace("topology: single", "topology: migration");
+        var r1 = PackageValidator.Validate(BuildZip(yaml: missingRoles), Whitelist());
+        Assert.False(r1.Ok);
+        Assert.Contains(r1.Errors, e => e.Contains("migration 拓扑需要在 roles"));
+
+        var withRoles = missingRoles.Replace("topology: migration",
+            "topology: migration\nroles:\n  source:\n    engine: mysql\n    image: mysql:8.4\n  target:\n    engine: postgresql\n    image: postgres:18");
+        var r2 = PackageValidator.Validate(BuildZip(yaml: withRoles), new ImageWhitelist(["mysql:8.4", "postgres:18"]));
+        Assert.True(r2.Ok, string.Join("; ", r2.Errors));
+
+        var badBuiltin = TaskYaml.Replace("checkpoints:",
+            "topologySetup:\n  - role: primary\n    script: builtin:does-not-exist\ncheckpoints:");
+        var r3 = PackageValidator.Validate(BuildZip(yaml: badBuiltin), Whitelist());
+        Assert.False(r3.Ok);
+        Assert.Contains(r3.Errors, e => e.Contains("未知内置拓扑脚本"));
+    }
+
+    [Fact]
     public void Injection_at_must_be_prep()
     {
         var block = "injections:\n  - faultId: BIZ-DELETE-NO-WHERE\n    at: post\n    role: primary\n";
