@@ -3,6 +3,10 @@
     <Project Path="src/Dtp.Api/Dtp.Api.csproj" />
     <Project Path="src/Dtp.Shared/Dtp.Shared.csproj" />
     <Project Path="src/Dtp.Worker/Dtp.Worker.csproj" />
+    <Project Path="src/Dtp.Worker.Executor/Dtp.Worker.Executor.csproj" />
+    <Project Path="src/Dtp.Worker.Orchestration/Dtp.Worker.Orchestration.csproj" />
+    <Project Path="src/Dtp.Worker.Terminal/Dtp.Worker.Terminal.csproj" />
+    <Project Path="src/Dtp.Worker.Sql/Dtp.Worker.Sql.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Dtp.Tests/Dtp.Tests.csproj" />

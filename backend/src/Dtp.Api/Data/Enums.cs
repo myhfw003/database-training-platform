@@ -21,3 +21,46 @@ public enum AttemptStatus
     Expired,
     Cancelled,
 }
+
+public enum JobType
+{
+    Provision,
+    Evaluate,
+    Destroy,
+    RebuildReplica,
+}
+
+public enum JobStatus
+{
+    Pending,
+    Leased,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+public enum CheckStatus
+{
+    Met,
+    Unmet,
+    Error,
+}
+
+public enum AuditSource
+{
+    SqlWorkbench,
+    Terminal,
+    Generator,
+    Evaluator,
+    Platform,
+}
+
+public enum ContainerRole
+{
+    Primary,
+    Master,
+    Replica,
+    Source,
+    Target,
+    Standby,
+}

@@ -20,12 +20,22 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
     public DbSet<FaultCase> Cases => Set<FaultCase>();
     public DbSet<FaultCatalogEntry> FaultCatalog => Set<FaultCatalogEntry>();
     public DbSet<Attempt> Attempts => Set<Attempt>();
+    public DbSet<AttemptJob> AttemptJobs => Set<AttemptJob>();
+    public DbSet<AttemptEvent> AttemptEvents => Set<AttemptEvent>();
+    public DbSet<AttemptContainer> AttemptContainers => Set<AttemptContainer>();
+    public DbSet<CheckpointProgress> CheckpointProgress => Set<CheckpointProgress>();
+    public DbSet<OperationAudit> OperationAudit => Set<OperationAudit>();
     public DbSet<PlatformEvent> PlatformEvents => Set<PlatformEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasPostgresEnum<TaskState>(name: "task_state", nameTranslator: EnumNameTranslator);
         modelBuilder.HasPostgresEnum<AttemptStatus>(name: "attempt_status", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<JobType>(name: "job_type", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<JobStatus>(name: "job_status", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<CheckStatus>(name: "check_status", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<AuditSource>(name: "audit_source", nameTranslator: EnumNameTranslator);
+        modelBuilder.HasPostgresEnum<ContainerRole>(name: "container_role", nameTranslator: EnumNameTranslator);
 
         modelBuilder.Entity<SchemaMeta>(e =>
         {
@@ -43,6 +53,11 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
         ConfigureFaultCatalog(modelBuilder);
         ConfigureCases(modelBuilder);
         ConfigureAttempts(modelBuilder);
+        ConfigureAttemptJobs(modelBuilder);
+        ConfigureAttemptEvents(modelBuilder);
+        ConfigureAttemptContainers(modelBuilder);
+        ConfigureCheckpointProgress(modelBuilder);
+        ConfigureOperationAudit(modelBuilder);
         ConfigurePlatformEvents(modelBuilder);
     }
 
@@ -208,6 +223,8 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
             e.Property(x => x.Seed).HasColumnName("seed");
             e.Property(x => x.DerivedParams).HasColumnName("derived_params").HasColumnType("jsonb").IsRequired();
             e.Property(x => x.IsTrialRun).HasColumnName("is_trial_run");
+            // 03 §4.3 提到 attempts.evaluation_dirty（判定执行期间的新触发标记）；03 表未列出，本迁移补列并同步文档
+            e.Property(x => x.EvaluationDirty).HasColumnName("evaluation_dirty").HasDefaultValue(false);
             e.Property(x => x.Completion).HasColumnName("completion").HasPrecision(5, 1);
             e.Property(x => x.CompletionUpdatedAt).HasColumnName("completion_updated_at");
             e.Property(x => x.DeadlineAt).HasColumnName("deadline_at");
@@ -239,6 +256,133 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
         });
     }
 
+    private static void ConfigureAttemptJobs(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AttemptJob>(e =>
+        {
+            e.ToTable("attempt_jobs");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.JobType).HasColumnName("job_type").HasColumnType("job_type");
+            e.Property(x => x.Payload).HasColumnName("payload").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.Status).HasColumnName("status").HasColumnType("job_status");
+            e.Property(x => x.Priority).HasColumnName("priority");
+            e.Property(x => x.AttemptCount).HasColumnName("attempt_count");
+            e.Property(x => x.MaxAttempts).HasColumnName("max_attempts").HasDefaultValue(3);
+            e.Property(x => x.LeasedBy).HasColumnName("leased_by");
+            e.Property(x => x.LeaseExpiresAt).HasColumnName("lease_expires_at");
+            e.Property(x => x.AvailableAt).HasColumnName("available_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.FinishedAt).HasColumnName("finished_at");
+            e.Property(x => x.LastError).HasColumnName("last_error");
+            // 03 §4.3：同一尝试同一类型同时最多一个未完成作业（evaluate 合并的基础）
+            e.HasIndex(x => new { x.AttemptId, x.JobType })
+                .IsUnique()
+                .HasFilter("status IN ('pending','leased')")
+                .HasDatabaseName("ux_jobs_one_active");
+            e.HasIndex(x => new { x.Priority, x.Id })
+                .HasFilter("status = 'pending'")
+                .HasDatabaseName("ix_jobs_pending");
+            e.HasIndex(x => x.LeaseExpiresAt)
+                .HasFilter("status = 'leased'")
+                .HasDatabaseName("ix_jobs_leased");
+            e.HasOne(x => x.Attempt).WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_attempt_jobs_payload_jsonb", "jsonb_typeof(payload) = 'object'");
+                t.HasCheckConstraint("ck_attempt_jobs_attempt_count", "attempt_count >= 0 AND attempt_count <= max_attempts");
+            });
+        });
+    }
+
+    private static void ConfigureAttemptEvents(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AttemptEvent>(e =>
+        {
+            e.ToTable("attempt_events");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.OccurredAt).HasColumnName("occurred_at");
+            e.Property(x => x.FromStatus).HasColumnName("from_status").HasColumnType("attempt_status");
+            e.Property(x => x.ToStatus).HasColumnName("to_status").HasColumnType("attempt_status");
+            e.Property(x => x.Actor).HasColumnName("actor").IsRequired();
+            e.Property(x => x.ActorUserId).HasColumnName("actor_user_id");
+            e.Property(x => x.Reason).HasColumnName("reason").IsRequired();
+            e.Property(x => x.Detail).HasColumnName("detail").HasColumnType("jsonb");
+            e.HasIndex(x => new { x.AttemptId, x.OccurredAt }).HasDatabaseName("ix_attempt_events_attempt");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureAttemptContainers(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AttemptContainer>(e =>
+        {
+            e.ToTable("attempt_containers");
+            e.HasKey(x => new { x.AttemptId, x.Role });
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.Role).HasColumnName("role").HasColumnType("container_role");
+            e.Property(x => x.ContainerName).HasColumnName("container_name").IsRequired();
+            e.Property(x => x.ContainerId).HasColumnName("container_id").IsRequired();
+            e.Property(x => x.NetworkName).HasColumnName("network_name").IsRequired();
+            e.Property(x => x.PublishedPort).HasColumnName("published_port");
+            e.Property(x => x.State).HasColumnName("state").IsRequired();
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.RemovedAt).HasColumnName("removed_at");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureCheckpointProgress(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<CheckpointProgress>(e =>
+        {
+            e.ToTable("checkpoint_progress");
+            e.HasKey(x => new { x.AttemptId, x.CheckpointId });
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.CheckpointId).HasColumnName("checkpoint_id");
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.Status).HasColumnName("status").HasColumnType("check_status");
+            e.Property(x => x.Weight).HasColumnName("weight");
+            e.Property(x => x.HintUsed).HasColumnName("hint_used");
+            e.Property(x => x.Contribution).HasColumnName("contribution").HasPrecision(5, 1);
+            e.Property(x => x.Actual).HasColumnName("actual").HasColumnType("jsonb");
+            e.Property(x => x.Detail).HasColumnName("detail");
+            e.Property(x => x.DurationMs).HasColumnName("duration_ms");
+            e.Property(x => x.Truncated).HasColumnName("truncated");
+            e.Property(x => x.EvalSeq).HasColumnName("eval_seq");
+            e.Property(x => x.EvaluatedAt).HasColumnName("evaluated_at");
+            e.HasIndex(x => new { x.AttemptId, x.Seq }).HasDatabaseName("ix_checkpoint_progress_attempt_seq");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureOperationAudit(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<OperationAudit>(e =>
+        {
+            e.ToTable("operation_audit");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").UseIdentityByDefaultColumn();
+            e.Property(x => x.AttemptId).HasColumnName("attempt_id");
+            e.Property(x => x.SessionId).HasColumnName("session_id");
+            e.Property(x => x.Seq).HasColumnName("seq");
+            e.Property(x => x.OccurredAt).HasColumnName("occurred_at");
+            e.Property(x => x.Source).HasColumnName("source").HasColumnType("audit_source");
+            e.Property(x => x.Role).HasColumnName("role").HasColumnType("container_role");
+            e.Property(x => x.Text).HasColumnName("text").IsRequired();
+            e.Property(x => x.ExitCode).HasColumnName("exit_code");
+            e.Property(x => x.DurationMs).HasColumnName("duration_ms");
+            e.Property(x => x.RowsAffected).HasColumnName("rows_affected");
+            e.Property(x => x.Truncated).HasColumnName("truncated");
+            e.Property(x => x.Error).HasColumnName("error");
+            e.HasIndex(x => new { x.AttemptId, x.Seq }).HasDatabaseName("ix_operation_audit_attempt_seq");
+            e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
     private static void ConfigurePlatformEvents(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<PlatformEvent>(e =>
@@ -266,7 +410,12 @@ public static class DtpNpgsqlExtensions
         builder.UseNpgsql(connectionString, npg => npg
             .CommandTimeout(2)
             .MapEnum<TaskState>("task_state", nameTranslator: DtpDbContext.EnumNameTranslator)
-            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator));
+            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<JobType>("job_type", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<JobStatus>("job_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<CheckStatus>("check_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<AuditSource>("audit_source", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<ContainerRole>("container_role", nameTranslator: DtpDbContext.EnumNameTranslator));
         return builder;
     }
 
@@ -275,7 +424,12 @@ public static class DtpNpgsqlExtensions
         builder.UseNpgsql(connectionString, npg => npg
             .CommandTimeout(2)
             .MapEnum<TaskState>("task_state", nameTranslator: DtpDbContext.EnumNameTranslator)
-            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator));
+            .MapEnum<AttemptStatus>("attempt_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<JobType>("job_type", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<JobStatus>("job_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<CheckStatus>("check_status", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<AuditSource>("audit_source", nameTranslator: DtpDbContext.EnumNameTranslator)
+            .MapEnum<ContainerRole>("container_role", nameTranslator: DtpDbContext.EnumNameTranslator));
         return builder;
     }
 }

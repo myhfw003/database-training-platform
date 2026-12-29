@@ -1,5 +1,6 @@
 using System.Text;
 using Dtp.Api.Admin;
+using Dtp.Api.Attempts;
 using Dtp.Api.Auth;
 using Dtp.Api.Catalog;
 using Dtp.Api.Common;
@@ -43,8 +44,33 @@ if (string.IsNullOrWhiteSpace(jwtOptions.SigningKey))
 var jwtOptionsInstance = Options.Create(jwtOptions);
 var tokenService = new TokenService(jwtOptionsInstance);
 
+var hmacKey = builder.Configuration["Internal:HmacKey"];
+if (string.IsNullOrWhiteSpace(hmacKey))
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        hmacKey = "dtp-development-only-hmac-key-change-me-32bytes";
+    }
+    else
+    {
+        throw new InvalidOperationException("缺少 Internal:HmacKey 配置");
+    }
+}
+var internalKeys = new Dtp.Shared.Internal.InternalKeys(hmacKey, jwtOptions.SigningKey);
+
 builder.Services.AddSingleton(jwtOptionsInstance);
 builder.Services.AddSingleton(tokenService);
+builder.Services.AddSingleton(new Dtp.Shared.Internal.TerminalTicketService(jwtOptions.SigningKey));
+builder.Services.AddSingleton(internalKeys);
+builder.Services.AddSingleton(ImageWhitelist.Load(
+    builder.Configuration["Security:WhitelistPath"] ?? "/app/config/whitelist.txt",
+    LoggerFactory.Create(b => b.AddConsole()).CreateLogger("Whitelist")));
+builder.Services.AddScoped<Dtp.Api.Realtime.IRealtimeNotifier, Dtp.Api.Realtime.SignalRNotifier>();
+builder.Services.AddHttpClient<WorkerSqlClient>(http =>
+{
+    http.BaseAddress = new Uri(builder.Configuration["Worker:InternalBaseUrl"] ?? "http://worker:5101");
+    http.Timeout = TimeSpan.FromSeconds(40);
+});
 builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
 builder.Services.AddDbContext<DtpDbContext>(o => o.UseDtpMetadataDatabase(metadataCs));
@@ -166,6 +192,8 @@ app.MapGet("/api/v1/schema", async (DtpDbContext db) =>
 app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapAdminEndpoints();
+app.MapAttemptEndpoints();
+app.MapInternalEndpoints();
 app.MapHub<AttemptsHub>("/hubs/attempts");
 
 app.Run();

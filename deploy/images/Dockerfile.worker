@@ -6,6 +6,10 @@ FROM ${DOTNET_SDK_IMAGE} AS build
 WORKDIR /src
 COPY backend/Directory.Build.props backend/Directory.Packages.props backend/DatabaseTrainingPlatform.slnx ./
 COPY backend/src/Dtp.Worker/Dtp.Worker.csproj src/Dtp.Worker/
+COPY backend/src/Dtp.Worker.Executor/Dtp.Worker.Executor.csproj src/Dtp.Worker.Executor/
+COPY backend/src/Dtp.Worker.Orchestration/Dtp.Worker.Orchestration.csproj src/Dtp.Worker.Orchestration/
+COPY backend/src/Dtp.Worker.Terminal/Dtp.Worker.Terminal.csproj src/Dtp.Worker.Terminal/
+COPY backend/src/Dtp.Worker.Sql/Dtp.Worker.Sql.csproj src/Dtp.Worker.Sql/
 COPY backend/src/Dtp.Shared/Dtp.Shared.csproj src/Dtp.Shared/
 RUN dotnet restore src/Dtp.Worker/Dtp.Worker.csproj
 COPY backend/ ./

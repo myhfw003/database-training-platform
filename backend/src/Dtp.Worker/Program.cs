@@ -1,9 +1,16 @@
 using System.Text;
 using Dtp.Shared;
 using Dtp.Shared.Health;
-using Docker.DotNet;
+using Dtp.Shared.Internal;
+using Dtp.Worker.Executor;
+using Dtp.Worker.Orchestration;
+using Dtp.Worker.Sql;
+using Dtp.Worker.Terminal;
 using Npgsql;
 using Serilog;
+
+// 02 §3.3 加固：终端/SQL 路径与编排共用线程池，提高最小线程数，避免心跳续租被饿死
+ThreadPool.SetMinThreads(64, 64);
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,14 +26,55 @@ builder.Host.UseSerilog((ctx, cfg) => cfg
 
 var metadataCs = builder.Configuration.GetConnectionString("Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";
-var socketPath = builder.Configuration["Docker:SocketPath"] ?? "/var/run/docker.sock";
+var hmacKey = builder.Configuration["Internal:HmacKey"];
+var ticketKey = builder.Configuration["Jwt:SigningKey"];
+if (builder.Environment.IsDevelopment())
+{
+    hmacKey = string.IsNullOrWhiteSpace(hmacKey) ? "dtp-development-only-hmac-key-change-me-32bytes" : hmacKey;
+    ticketKey = string.IsNullOrWhiteSpace(ticketKey) ? "dtp-development-only-signing-key-change-me-32bytes" : ticketKey;
+}
+if (string.IsNullOrWhiteSpace(hmacKey) || string.IsNullOrWhiteSpace(ticketKey))
+{
+    throw new InvalidOperationException("缺少 Internal:HmacKey 或 Jwt:SigningKey 配置");
+}
 
-builder.Services.AddSingleton(new DockerProbe(socketPath));
+var sandboxOptions = new SandboxOptions
+{
+    DataDir = builder.Configuration["Storage:DataDir"] ?? "/data/dtp",
+    SocketPath = builder.Configuration["Docker:SocketPath"] ?? "/var/run/docker.sock",
+    ProvisionConcurrency = int.TryParse(builder.Configuration["Worker:Concurrency"], out var concurrency) ? concurrency : 5,
+};
+var orchestrationOptions = new OrchestrationOptions
+{
+    WorkerId = builder.Configuration["Worker:Id"] ?? $"{Environment.MachineName}:{Environment.ProcessId}:{Guid.NewGuid():N}",
+    ApiBaseUrl = builder.Configuration["Api:InternalBaseUrl"] ?? "http://api:8080",
+};
+var internalKeys = new InternalKeys(hmacKey!, ticketKey!);
+
+builder.Services.AddSingleton(sandboxOptions);
+builder.Services.AddSingleton(orchestrationOptions);
+builder.Services.AddSingleton(internalKeys);
+builder.Services.AddSingleton(new WorkerStore(metadataCs));
+builder.Services.AddSingleton<SandboxRegistry>();
+builder.Services.AddSingleton<DockerSandboxClient>();
+builder.Services.AddSingleton(new TerminalTicketService(ticketKey!));
+builder.Services.AddHttpClient<InternalEventClient>(http =>
+{
+    http.BaseAddress = new Uri(orchestrationOptions.ApiBaseUrl);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddSingleton<AttemptOrchestrator>();
+builder.Services.AddHostedService<JobPoller>();
+builder.Services.AddHostedService<Reaper>();
 builder.Services.AddHostedService<HeartbeatWorker>();
 
 var app = builder.Build();
 
-app.MapGet("/healthz", async (DockerProbe docker) =>
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+app.UseTerminalGateway();
+app.UseSqlGateway();
+
+app.MapGet("/healthz", async (DockerSandboxClient docker) =>
 {
     var entries = new List<HealthEntry> { new("self", HealthEntry.Healthy) };
 
@@ -44,10 +92,15 @@ app.MapGet("/healthz", async (DockerProbe docker) =>
         entries.Add(new("postgres", HealthEntry.Unhealthy, ex.GetBaseException().Message));
     }
 
-    var (dockerOk, dockerDetail) = await docker.CheckAsync();
-    entries.Add(dockerOk
-        ? new("docker", HealthEntry.Healthy, dockerDetail)
-        : new("docker", HealthEntry.Unhealthy, dockerDetail));
+    try
+    {
+        var version = await docker.GetEngineVersionAsync();
+        entries.Add(new("docker", HealthEntry.Healthy, version));
+    }
+    catch (Exception ex)
+    {
+        entries.Add(new("docker", HealthEntry.Unhealthy, ex.GetBaseException().Message));
+    }
 
     var json = HealthReport.ToJson("worker", entries, DateTimeOffset.UtcNow);
     var code = HealthReport.AggregateStatus(entries) == HealthEntry.Unhealthy ? 503 : 200;
@@ -67,7 +120,7 @@ sealed class HeartbeatWorker(ILogger<HeartbeatWorker> logger) : BackgroundServic
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("worker heartbeat started (M0 skeleton)");
+        logger.LogInformation("worker heartbeat started");
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -79,27 +132,6 @@ sealed class HeartbeatWorker(ILogger<HeartbeatWorker> logger) : BackgroundServic
                 break;
             }
             logger.LogDebug("heartbeat");
-        }
-    }
-}
-
-sealed record DockerProbe(string SocketPath)
-{
-    public async Task<(bool Ok, string? Detail)> CheckAsync()
-    {
-        try
-        {
-            using var client = new DockerClientBuilder()
-                .WithEndpoint(new Uri("unix://" + SocketPath))
-                .WithTimeout(TimeSpan.FromSeconds(3))
-                .Build();
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var version = await client.System.GetVersionAsync(cts.Token);
-            return (true, version.Version);
-        }
-        catch (Exception ex)
-        {
-            return (false, ex.GetBaseException().Message);
         }
     }
 }

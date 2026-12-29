@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
     <ProjectReference Include="..\Dtp.Shared\Dtp.Shared.csproj" />
+    <ProjectReference Include="..\Dtp.Worker.Executor\Dtp.Worker.Executor.csproj" />
+    <ProjectReference Include="..\Dtp.Worker.Orchestration\Dtp.Worker.Orchestration.csproj" />
+    <ProjectReference Include="..\Dtp.Worker.Terminal\Dtp.Worker.Terminal.csproj" />
+    <ProjectReference Include="..\Dtp.Worker.Sql\Dtp.Worker.Sql.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Npgsql" />

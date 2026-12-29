@@ -93,6 +93,9 @@ services:
       Security__AllowCustomCheck: "false"
       FileStore__Endpoint: http://seaweedfs:8333
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Storage__DataDir: /data/dtp
+      Api__InternalBaseUrl: http://api:8080
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/dtp:/data/dtp

@@ -14,6 +14,7 @@ public sealed class Attempt
     public long Seed { get; set; }
     public JsonDocument DerivedParams { get; set; } = JsonDocument.Parse("{}");
     public bool IsTrialRun { get; set; }
+    public bool EvaluationDirty { get; set; }
     public decimal Completion { get; set; }
     public DateTimeOffset? CompletionUpdatedAt { get; set; }
     public DateTimeOffset DeadlineAt { get; set; }
