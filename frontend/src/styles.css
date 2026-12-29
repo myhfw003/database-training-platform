@@ -12,3 +12,14 @@ body,
 body {
   background: #070d1a;
 }
+
+pre.terminal {
+  background: #050a14;
+  border: 1px solid #1f3354;
+  border-radius: 8px;
+  padding: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cfe3ff;
+}

@@ -24,6 +24,7 @@ public static class AttemptEndpoints
     public static void MapAttemptEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/v1/attempts");
+        group.MapGet("", ListMyAttempts);
         group.MapPost("", CreateAttempt);
         group.MapGet("/{id:long}", GetAttempt);
         group.MapPost("/{id:long}/end", EndAttempt);
@@ -146,6 +147,37 @@ public static class AttemptEndpoints
             queuePosition,
             deadlineAt = attempt.DeadlineAt,
         }, statusCode: StatusCodes.Status201Created);
+    }
+
+    private static async Task<IResult> ListMyAttempts(int? limit, HttpContext ctx, DtpDbContext db)
+    {
+        var me = CurrentUser.Require(ctx);
+        var take = Math.Clamp(limit ?? 50, 1, 200);
+        var rows = await (
+            from a in db.Attempts.AsNoTracking()
+            join v in db.TaskVersions.AsNoTracking() on a.TaskVersionId equals v.Id
+            join t in db.Tasks.AsNoTracking() on v.TaskId equals t.Id
+            join s in db.Scenarios.AsNoTracking() on t.ScenarioId equals s.Id
+            where a.UserId == me.Id && !a.IsTrialRun
+            orderby a.CreatedAt descending, a.Id descending
+            select new
+            {
+                a.Id, a.Status, a.Completion, a.CreatedAt, a.DeadlineAt, a.FinishedAt, a.EndReason,
+                TaskSlug = t.Slug, Title = v.Title, ScenarioSlug = s.Slug, ScenarioName = s.Name,
+            }
+        ).Take(take).ToListAsync();
+        return Results.Json(rows.Select(r => new
+        {
+            id = r.Id,
+            status = r.Status.ToString().ToLowerInvariant(),
+            completion = r.Completion,
+            createdAt = r.CreatedAt,
+            deadlineAt = r.DeadlineAt,
+            finishedAt = r.FinishedAt,
+            endReason = r.EndReason,
+            task = new { slug = r.TaskSlug, title = r.Title },
+            scenario = new { slug = r.ScenarioSlug, name = r.ScenarioName },
+        }));
     }
 
     private static async Task<IResult> GetAttempt(long id, HttpContext ctx, DtpDbContext db)
