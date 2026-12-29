@@ -12,6 +12,8 @@ public sealed class ImageWhitelist
 
     public bool IsAllowed(string? image) => image is not null && _images.Contains(image);
 
+    public IReadOnlyList<string> Images => _images.OrderBy(x => x, StringComparer.Ordinal).ToList();
+
     public static ImageWhitelist Load(string? path, ILogger logger)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Avatar, Button, Layout, Menu, Space, Tag, Typography } from 'antd';
+import { Avatar, Button, Layout, Menu, Result, Space, Tag, Typography } from 'antd';
 import { LogoutOutlined, RocketOutlined } from '@ant-design/icons';
 import { api, auth, type UserDto } from './api';
 import LoginPage from './pages/Login';
@@ -8,6 +8,8 @@ import HomePage from './pages/Home';
 import LabDetailPage from './pages/LabDetail';
 import WorkspacePage from './pages/Workspace';
 import RecordsPage from './pages/Records';
+import PublishPage from './pages/Publish';
+import { AdminLabsPage, AdminSettingsPage, AdminStatusPage, AdminUsersPage } from './pages/Admin';
 
 type AuthCtx = { user: UserDto | null; setUser: (u: UserDto | null) => void };
 const AuthContext = createContext<AuthCtx>({ user: null, setUser: () => {} });
@@ -17,7 +19,13 @@ function Shell() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const selected = location.pathname.startsWith('/records') ? 'records' : 'home';
+  const selected = location.pathname.startsWith('/records')
+    ? '/records'
+    : location.pathname.startsWith('/publish')
+      ? '/publish'
+      : location.pathname.startsWith('/admin')
+        ? location.pathname
+        : '/';
 
   const logout = async () => {
     try {
@@ -44,8 +52,17 @@ function Shell() {
           selectedKeys={[selected]}
           style={{ flex: 1, minWidth: 0, background: 'transparent' }}
           items={[
-            { key: 'home', label: <Link to="/">场景广场</Link> },
-            { key: 'records', label: <Link to="/records">我的记录</Link> },
+            { key: '/', label: <Link to="/">场景广场</Link> },
+            { key: '/records', label: <Link to="/records">我的记录</Link> },
+            { key: '/publish', label: <Link to="/publish">发布实验包</Link> },
+            ...(user.isAdmin
+              ? [
+                  { key: '/admin/users', label: <Link to="/admin/users">用户管理</Link> },
+                  { key: '/admin/settings', label: <Link to="/admin/settings">平台配置</Link> },
+                  { key: '/admin/status', label: <Link to="/admin/status">系统状态</Link> },
+                  { key: '/admin/labs', label: <Link to="/admin/labs">实验包</Link> },
+                ]
+              : []),
           ]}
         />
         <Space>
@@ -62,6 +79,14 @@ function Shell() {
       </Layout.Content>
     </Layout>
   );
+}
+
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (!user?.isAdmin) {
+    return <Result status="403" title="403" subTitle="该页面仅管理员可访问" />;
+  }
+  return <>{children}</>;
 }
 
 export default function App() {
@@ -83,6 +108,11 @@ export default function App() {
             <Route path="/tasks/:slug" element={<LabDetailPage />} />
             <Route path="/attempts/:id" element={<WorkspacePage />} />
             <Route path="/records" element={<RecordsPage />} />
+            <Route path="/publish" element={<PublishPage />} />
+            <Route path="/admin/users" element={<AdminOnly><AdminUsersPage /></AdminOnly>} />
+            <Route path="/admin/settings" element={<AdminOnly><AdminSettingsPage /></AdminOnly>} />
+            <Route path="/admin/status" element={<AdminOnly><AdminStatusPage /></AdminOnly>} />
+            <Route path="/admin/labs" element={<AdminOnly><AdminLabsPage /></AdminOnly>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

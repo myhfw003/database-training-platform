@@ -36,10 +36,12 @@ export const auth = {
 export class ApiError extends Error {
   status: number;
   errorCode: string;
-  constructor(status: number, errorCode: string, message: string) {
+  payload: unknown;
+  constructor(status: number, errorCode: string, message: string, payload?: unknown) {
     super(message);
     this.status = status;
     this.errorCode = errorCode;
+    this.payload = payload;
   }
 }
 
@@ -81,7 +83,7 @@ export async function api<T>(path: string, options: RequestInit = {}, retry = tr
   }
   if (!resp.ok) {
     const err = data as { errorCode?: string; message?: string } | null;
-    throw new ApiError(resp.status, err?.errorCode ?? 'http_error', err?.message ?? `请求失败（HTTP ${resp.status}）`);
+    throw new ApiError(resp.status, err?.errorCode ?? 'http_error', err?.message ?? `请求失败（HTTP ${resp.status}）`, data);
   }
   return data as T;
 }

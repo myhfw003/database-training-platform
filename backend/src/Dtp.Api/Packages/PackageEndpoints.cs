@@ -207,14 +207,12 @@ public static class PackageEndpoints
         }
         if (!ManifestSettings.IsSupportedTopology(versionEntity.Topology))
         {
-            return ApiResults.BadRequest("topology_not_supported",
-                ManifestSettings.IsKnownTopology(versionEntity.Topology)
-                    ? $"当前版本仅支持 single 拓扑的试运行，{versionEntity.Topology} 将在 M5 开放"
-                    : "拓扑声明无效");
+            return ApiResults.BadRequest("topology_not_supported", "拓扑声明无效");
         }
         var manifest = versionEntity.Manifest.RootElement;
-        var image = ManifestSettings.DbImage(manifest);
-        if (string.IsNullOrWhiteSpace(image) || !whitelist.IsAllowed(image))
+        var roleSpecs = ManifestSettings.RoleSpecs(manifest, versionEntity.Topology);
+        if (roleSpecs.Length == 0
+            || roleSpecs.Any(r => string.IsNullOrWhiteSpace(r.Image) || !whitelist.IsAllowed(r.Image)))
         {
             return ApiResults.BadRequest("image_not_allowed", "实验声明的数据库镜像不在平台白名单中");
         }

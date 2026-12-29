@@ -65,6 +65,7 @@ builder.Services.AddSingleton(tokenService);
 builder.Services.AddSingleton(new Dtp.Shared.Internal.TerminalTicketService(jwtOptions.SigningKey));
 builder.Services.AddSingleton(internalKeys);
 builder.Services.AddSingleton<PackageStorage>();
+builder.Services.AddSingleton<Dtp.Api.Admin.PlatformSettingsStore>();
 builder.Services.AddSingleton(ImageWhitelist.Load(
     builder.Configuration["Security:WhitelistPath"] ?? "/app/config/whitelist.txt",
     LoggerFactory.Create(b => b.AddConsole()).CreateLogger("Whitelist")));
@@ -195,6 +196,8 @@ app.MapGet("/api/v1/schema", async (DtpDbContext db) =>
 app.MapAuthEndpoints();
 app.MapCatalogEndpoints();
 app.MapAdminEndpoints();
+app.MapAdminOpsEndpoints();
+app.MapPublishingQueryEndpoints();
 app.MapAttemptEndpoints();
 app.MapAttemptProgressEndpoints();
 app.MapErEndpoints();
