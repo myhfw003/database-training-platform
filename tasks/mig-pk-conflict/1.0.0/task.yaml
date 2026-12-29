@@ -1,0 +1,65 @@
+schemaVersion: 1
+id: mig-pk-conflict
+version: 1.0.0
+title: "迁移时主键冲突"
+summary: "目标端已有部分数据，导入源端数据时出现主键冲突。请完成幂等迁移并恢复主键约束。"
+tags: [迁移]
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: both
+topology: migration
+roles:
+  source:
+    engine: postgresql
+    image: postgres:18
+  target:
+    engine: mysql
+    image: mysql:8.4
+init:
+  - role: source
+    files:
+      - files/init/01-source.sql
+    timeoutSeconds: 60
+  - role: target
+    files:
+      - files/init/02-target.sql
+    timeoutSeconds: 60
+injections:
+  - faultId: MIG-PK-CONFLICT
+    at: prep
+    role: target
+    params:
+      table: orders
+      rows: 5
+checkpoints:
+  - id: row-count
+    title: "目标端 orders 行数等于源端"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: 10
+  - id: distinct-id
+    title: "主键值无重复"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(DISTINCT id) FROM orders"
+      expect:
+        operator: equals
+        value: 10
+  - id: pk-restored
+    title: "orders 表主键约束存在"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM pg_constraint WHERE conrelid = 'orders'::regclass AND contype = 'p'"
+      expect:
+        operator: equals
+        value: 1

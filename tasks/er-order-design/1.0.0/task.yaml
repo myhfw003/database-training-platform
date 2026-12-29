@@ -1,0 +1,68 @@
+schemaVersion: 1
+id: er-order-design
+version: 1.0.0
+title: "订单系统的 ER 模型设计"
+summary: "为订单业务绘制 ER 模型并用 DDL 落地：客户、订单、订单明细三张表，主外键与约束齐全。"
+tags: [ER设计, DDL]
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-empty.sql
+    timeoutSeconds: 60
+checkpoints:
+  - id: customers-exists
+    title: "客户表已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'customers'"
+      expect:
+        operator: equals
+        value: 1
+  - id: orders-exists
+    title: "订单表已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'orders'"
+      expect:
+        operator: equals
+        value: 1
+  - id: items-exists
+    title: "订单明细表已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'order_items'"
+      expect:
+        operator: equals
+        value: 1
+  - id: fk-orders-customers
+    title: "订单表通过外键关联客户表"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND table_name = 'orders' AND referenced_table_name = 'customers'"
+      expect:
+        operator: gte
+        value: 1
+  - id: fk-items-orders
+    title: "明细表通过外键关联订单表"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema = DATABASE() AND table_name = 'order_items' AND referenced_table_name = 'orders'"
+      expect:
+        operator: gte
+        value: 1

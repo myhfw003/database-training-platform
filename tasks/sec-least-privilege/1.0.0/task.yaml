@@ -1,0 +1,59 @@
+schemaVersion: 1
+id: sec-least-privilege
+version: 1.0.0
+title: "最小权限账号与授权"
+summary: "为应用创建只读账号 app_ro：只能查询 orders 表，不能修改或删除，也不能访问 secrets 表。"
+tags: [权限, 授权]
+difficulty: 2
+estimatedMinutes: 25
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+checkpoints:
+  - id: user-created
+    title: "只读账号 app_ro 已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM mysql.user WHERE user = 'app_ro'"
+      expect:
+        operator: equals
+        value: 1
+  - id: select-orders
+    title: "app_ro 拥有 orders 表的 SELECT 权限"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM mysql.tables_priv WHERE User = 'app_ro' AND Table_name = 'orders' AND FIND_IN_SET('Select', Table_priv) > 0"
+      expect:
+        operator: equals
+        value: 1
+  - id: no-delete
+    title: "app_ro 没有 orders 表的 DELETE 权限"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM mysql.tables_priv WHERE User = 'app_ro' AND Table_name = 'orders' AND FIND_IN_SET('Delete', Table_priv) > 0"
+      expect:
+        operator: equals
+        value: 0
+  - id: no-secrets
+    title: "app_ro 无法访问 secrets 表"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM mysql.tables_priv WHERE User = 'app_ro' AND Table_name = 'secrets'"
+      expect:
+        operator: equals
+        value: 0

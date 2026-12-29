@@ -1,0 +1,46 @@
+schemaVersion: 1
+id: ops-service-stopped
+version: 1.0.0
+title: "数据库服务被停掉"
+summary: "数据库实例停止，应用无法连接。请恢复服务并确认数据完好。"
+tags: [MySQL]
+difficulty: 2
+estimatedMinutes: 20
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: OPS-SERVICE-STOPPED
+    at: prep
+    role: primary
+    params:
+      signal: TERM
+checkpoints:
+  - id: service-up
+    title: "数据库服务可连接"
+    weight: 2
+    validator:
+      type: processCheck
+      role: primary
+      check: mysql-ping
+  - id: data-intact
+    title: "订单数据完好"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"

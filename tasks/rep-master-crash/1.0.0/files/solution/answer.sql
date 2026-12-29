@@ -1,0 +1,1 @@
+-- 在工作区“拓扑视图”点击 master 的“启动”，等待复制恢复后检查 SHOW REPLICA STATUS

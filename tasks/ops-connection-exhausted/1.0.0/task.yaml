@@ -1,0 +1,41 @@
+schemaVersion: 1
+id: ops-connection-exhausted
+version: 1.0.0
+title: "连接数被占满"
+summary: "大量空闲连接占满了连接数，新连接被拒绝。请定位并清理占用连接的会话。"
+tags: [MySQL]
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: OPS-CONNECTION-EXHAUSTED
+    at: prep
+    role: primary
+    params:
+      connections: 20
+      holdSeconds: 180
+checkpoints:
+  - id: connections-normal
+    title: "root 会话数回到正常范围"
+    weight: 2
+    hint: "查询 information_schema.processlist 找出大量 Sleep 会话并 KILL"
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.processlist WHERE USER = 'root'"
+      expect:
+        operator: lte
+        value: 5

@@ -137,6 +137,26 @@ if (args.Contains("migrate"))
     return;
 }
 
+// 08 M8：`dotnet Dtp.Api.dll import-builtin-tasks <目录>` 导入仓库 tasks/ 下的内置任务包后退出
+if (args.Contains("import-builtin-tasks"))
+{
+    var dirIndex = Array.IndexOf(args, "import-builtin-tasks");
+    var tasksRoot = dirIndex + 1 < args.Length ? args[dirIndex + 1] : "/tasks";
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<DtpDbContext>();
+    var hasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<User>>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    var whitelist = scope.ServiceProvider.GetRequiredService<ImageWhitelist>();
+    var storage = scope.ServiceProvider.GetRequiredService<PackageStorage>();
+    await db.Database.MigrateAsync();
+    await DatabaseSeeder.SeedAsync(db, app.Configuration, hasher, logger);
+    var summary = await BuiltinPackageImporter.ImportAsync(db, whitelist, storage, tasksRoot, logger, CancellationToken.None);
+    Console.WriteLine($"builtin import: imported={summary.Imported} updated={summary.Updated} skipped={summary.Skipped} errors={summary.Errors.Count}");
+    foreach (var error in summary.Errors) Console.Error.WriteLine(error);
+    if (summary.Errors.Count > 0) Environment.ExitCode = 1;
+    return;
+}
+
 await TryMigrateAndSeedAsync(app);
 
 app.UseAuthentication();

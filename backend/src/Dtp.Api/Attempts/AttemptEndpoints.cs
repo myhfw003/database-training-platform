@@ -31,6 +31,7 @@ public static class AttemptEndpoints
         group.MapPost("/{id:long}/terminal-ticket", CreateTerminalTicket);
         group.MapPost("/{id:long}/sql", ExecuteSql);
         group.MapPost("/{id:long}/rebuild-replica", RebuildReplica);
+        group.MapPost("/{id:long}/containers/{role}/{action}", ControlContainer);
         group.MapGet("/{id:long}/files", ListFiles);
         group.MapGet("/{id:long}/files/{**path}", DownloadFile);
     }
@@ -231,6 +232,38 @@ public static class AttemptEndpoints
                 },
             containers,
         });
+    }
+
+    private static async Task<IResult> ControlContainer(
+        long id, string role, string action, HttpContext ctx, DtpDbContext db, WorkerSqlClient worker)
+    {
+        var me = CurrentUser.Require(ctx);
+        var attempt = await db.Attempts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id);
+        if (attempt is null || (attempt.UserId != me.Id && !me.IsAdmin))
+        {
+            return ApiResults.NotFound("attempt_not_found", "实验尝试不存在");
+        }
+        if (attempt.Status is not (AttemptStatus.Ready or AttemptStatus.Active))
+        {
+            return ApiResults.Conflict("attempt_not_running", "实验尚未就绪或已结束");
+        }
+        var normalized = action.ToLowerInvariant();
+        if (normalized is not ("start" or "stop"))
+        {
+            return ApiResults.BadRequest("invalid_action", "action 只能是 start 或 stop");
+        }
+        var version = await db.TaskVersions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == attempt.TaskVersionId);
+        var allowedRoles = ManifestSettings.RolesFor(version?.Topology ?? "");
+        if (!allowedRoles.Contains(role))
+        {
+            return ApiResults.BadRequest("invalid_role", $"角色不属于当前拓扑：{role}");
+        }
+        var (status, body) = await worker.PostContainerControlAsync(id, role, normalized, ctx.RequestAborted);
+        if (status is < 200 or >= 300)
+        {
+            return Results.Content(body, "application/json", System.Text.Encoding.UTF8, status);
+        }
+        return Results.Content(body, "application/json", System.Text.Encoding.UTF8);
     }
 
     private static async Task<IResult> RebuildReplica(long id, HttpContext ctx, DtpDbContext db)

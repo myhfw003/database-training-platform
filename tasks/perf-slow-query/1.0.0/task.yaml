@@ -1,0 +1,59 @@
+schemaVersion: 1
+id: perf-slow-query
+version: 1.0.0
+title: "慢查询定位与优化"
+summary: "orders 表上有大量数据且存在后台慢查询。请为高频查询条件补充合适索引，消除全表扫描。"
+tags: [慢查询, 执行计划]
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: OPS-SLOW-QUERY
+    at: prep
+    role: primary
+    params:
+      holdSeconds: 20
+checkpoints:
+  - id: index-exists
+    title: "orders 表上已建立非主键索引"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'orders' AND index_name <> 'PRIMARY'"
+      expect:
+        operator: gte
+        value: 1
+  - id: status-index
+    title: "索引覆盖 status 列"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'orders' AND column_name = 'status' AND index_name <> 'PRIMARY'"
+      expect:
+        operator: gte
+        value: 1
+  - id: data-intact
+    title: "数据未被误删"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"

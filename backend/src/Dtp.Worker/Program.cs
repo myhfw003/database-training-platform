@@ -126,6 +126,38 @@ app.MapGet("/healthz", async (DockerSandboxClient docker) =>
     return Results.Content(json, "application/json", Encoding.UTF8, code);
 });
 
+app.MapPost("/internal/attempts/{id:long}/containers/{role}/{action}", async (
+    long id, string role, string action, HttpContext ctx, InternalKeys keys, SandboxRegistry registry, DockerSandboxClient docker, ILogger<Program> logger) =>
+{
+    var body = await ReadBodyAsync(ctx);
+    var timestamp = ctx.Request.Headers[InternalHmac.TimestampHeader].ToString();
+    var signature = ctx.Request.Headers[InternalHmac.SignatureHeader].ToString();
+    if (!InternalHmac.VerifySignature(keys.HmacKey, "POST", ctx.Request.Path, timestamp, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), body, signature))
+    {
+        return Results.Json(new { errorCode = "invalid_signature", message = "内部调用签名校验失败" }, statusCode: 401);
+    }
+    if (!registry.TryGetRole(id, role, out var session))
+    {
+        return Results.Json(new { errorCode = "session_not_found", message = "沙箱会话不存在（Worker 可能已重启）" }, statusCode: 404);
+    }
+    var act = action.ToLowerInvariant();
+    if (act == "stop")
+    {
+        await docker.StopContainerAsync(session.ContainerId, ctx.RequestAborted);
+    }
+    else if (act == "start")
+    {
+        await docker.StartContainerAsync(session.ContainerId, ctx.RequestAborted);
+    }
+    else
+    {
+        return Results.Json(new { errorCode = "invalid_action", message = "action 只能是 start 或 stop" }, statusCode: 400);
+    }
+    var running = await docker.IsRunningAsync(session.ContainerId, ctx.RequestAborted);
+    logger.LogInformation("attempt {AttemptId} container {Role} {Action} -> running={Running}", id, role, act, running);
+    return Results.Json(new { role, action = act, running });
+}).AllowAnonymous();
+
 app.MapGet("/internal/ping", () => Results.Json(new
 {
     product = AppInfo.ProductName,
@@ -134,6 +166,13 @@ app.MapGet("/internal/ping", () => Results.Json(new
 }));
 
 app.Run();
+
+static async Task<byte[]> ReadBodyAsync(HttpContext ctx)
+{
+    using var ms = new MemoryStream();
+    await ctx.Request.Body.CopyToAsync(ms, ctx.RequestAborted);
+    return ms.ToArray();
+}
 
 sealed class HeartbeatWorker(ILogger<HeartbeatWorker> logger) : BackgroundService
 {

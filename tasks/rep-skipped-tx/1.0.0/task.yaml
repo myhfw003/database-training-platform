@@ -1,0 +1,62 @@
+schemaVersion: 1
+id: rep-skipped-tx
+version: 1.0.0
+title: "复制跳过事务后的恢复"
+summary: "复制出现错误后有人尝试跳过事务。请检查复制状态并恢复主从一致。"
+tags: [复制, 主从]
+difficulty: 4
+estimatedMinutes: 35
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: mysql-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+  - role: replica
+    script: builtin:mysql-setup-replication
+    timeoutSeconds: 180
+init:
+  - role: master
+    files:
+      - files/init/01-schema.sql
+    timeoutSeconds: 60
+seedData:
+  - role: master
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: REP-SKIPPED-TRANSACTION
+    at: prep
+    role: replica
+    params:
+      count: 1
+checkpoints:
+  - id: replication-healthy
+    title: "复制延迟在阈值内且 IO/SQL 线程运行"
+    weight: 2
+    validator:
+      type: replicationLag
+      role: replica
+      maxLagSeconds: 15
+      mustHaveIoRunning: true
+  - id: replica-consistent
+    title: "从库订单数据与主库一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"
+  - id: replica-sum
+    title: "从库订单金额合计一致"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT SUM(amount) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.agg.amount.sum}"

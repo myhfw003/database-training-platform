@@ -1,0 +1,52 @@
+schemaVersion: 1
+id: rep-lag
+version: 1.0.0
+title: "从库延迟越来越大"
+summary: "从库复制延迟明显高于阈值。请定位延迟来源并让从库追平主库。"
+tags: [复制, 主从]
+difficulty: 3
+estimatedMinutes: 35
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: mysql-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+  - role: replica
+    script: builtin:mysql-setup-replication
+    timeoutSeconds: 180
+init:
+  - role: master
+    files:
+      - files/init/01-schema.sql
+    timeoutSeconds: 60
+seedData:
+  - role: master
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: REP-LAG-INDUCED
+    at: prep
+    role: replica
+    params:
+      lagSeconds: 15
+checkpoints:
+  - id: replication-healthy
+    title: "复制延迟在阈值内且 IO/SQL 线程运行"
+    weight: 2
+    validator:
+      type: replicationLag
+      role: replica
+      maxLagSeconds: 15
+      mustHaveIoRunning: true
+  - id: replica-consistent
+    title: "从库订单数据与主库一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"

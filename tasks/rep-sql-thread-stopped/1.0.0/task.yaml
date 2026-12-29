@@ -1,0 +1,60 @@
+schemaVersion: 1
+id: rep-sql-thread-stopped
+version: 1.0.0
+title: "复制 SQL 线程停止"
+summary: "主从复制中断，从库不再应用主库变更。请在从库上排查并恢复 SQL 线程。"
+tags: [复制, 主从]
+difficulty: 3
+estimatedMinutes: 35
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: mysql-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+  - role: replica
+    script: builtin:mysql-setup-replication
+    timeoutSeconds: 180
+init:
+  - role: master
+    files:
+      - files/init/01-schema.sql
+    timeoutSeconds: 60
+seedData:
+  - role: master
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: REP-SQL-THREAD-STOPPED
+    at: prep
+    role: replica
+checkpoints:
+  - id: replication-healthy
+    title: "复制延迟在阈值内且 IO/SQL 线程运行"
+    weight: 2
+    validator:
+      type: replicationLag
+      role: replica
+      maxLagSeconds: 15
+      mustHaveIoRunning: true
+  - id: replica-consistent
+    title: "从库订单数据与主库一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"
+  - id: replica-sum
+    title: "从库订单金额合计一致"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT SUM(amount) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.agg.amount.sum}"

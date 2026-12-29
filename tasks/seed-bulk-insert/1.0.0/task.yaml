@@ -1,0 +1,47 @@
+schemaVersion: 1
+id: seed-bulk-insert
+version: 1.0.0
+title: "千行订单数据批量造数"
+summary: "在 orders 表中插入至少 1000 行订单数据，状态至少覆盖 3 种且金额为正数，建议使用批量 INSERT 或存储过程。"
+tags: [批量造数, 写入性能]
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+    timeoutSeconds: 60
+checkpoints:
+  - id: row-count
+    title: "订单行数不少于 1000"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: gte
+        value: 1000
+  - id: status-variety
+    title: "订单状态至少 3 种"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(DISTINCT status) FROM orders"
+      expect:
+        operator: gte
+        value: 3
+  - id: amount-valid
+    title: "金额均为正数"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders WHERE amount <= 0"
+      expect:
+        operator: empty

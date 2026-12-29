@@ -1,0 +1,59 @@
+schemaVersion: 1
+id: er-normalize-3nf
+version: 1.0.0
+title: "把冗余表规范化到第三范式"
+summary: "orders_wide 同时存放了客户与商品信息，请拆分为满足 3NF 的表并迁移数据，保持数量与金额一致。"
+tags: [范式, ER设计]
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+checkpoints:
+  - id: no-customer-col
+    title: "宽表不再保留客户冗余列"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'orders_wide' AND column_name = 'customer_name'"
+      expect:
+        operator: equals
+        value: 0
+  - id: products-exists
+    title: "商品表已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'products'"
+      expect:
+        operator: equals
+        value: 1
+  - id: items-exists
+    title: "订单明细表已创建"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'order_items'"
+      expect:
+        operator: equals
+        value: 1
+  - id: data-preserved
+    title: "迁移后数量保持一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COALESCE(SUM(quantity), 0) FROM order_items"
+      expect:
+        operator: equals
+        value: 6

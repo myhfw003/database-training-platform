@@ -36,4 +36,10 @@ echo "[init] 当前 schema 版本"
 curl -fsS --max-time 5 http://127.0.0.1/api/v1/schema
 echo
 
-echo "[init] 完成（已执行迁移并写入场景/案例种子；管理员由 .env 的 BOOTSTRAP_ADMIN_* 首次初始化，内置任务包导入在后续里程碑接入）"
+REPO_DIR="$(dirname "$DEPLOY_DIR")"
+if [[ -d "$REPO_DIR/tasks" ]]; then
+  echo "[init] 导入内置任务包"
+  "$SCRIPT_DIR/import-builtin-tasks.sh"
+fi
+
+echo "[init] 完成（已执行迁移、写入场景/案例种子并导入内置任务包；管理员由 .env 的 BOOTSTRAP_ADMIN_* 首次初始化）"

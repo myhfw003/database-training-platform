@@ -1,0 +1,24 @@
+dataset: orders
+rows: 1000
+truncateFirst: true
+table:
+  name: orders
+columns:
+  - name: id
+    type: sequence
+  - name: customer_name
+    type: string
+    pattern: "CUST-{n:5}"
+  - name: status
+    type: choice
+    values: [pending, paid, cancelled]
+    weights: [5, 3, 2]
+  - name: amount
+    type: decimal
+    min: 10
+    max: 500
+    scale: 2
+  - name: created_at
+    type: datetime
+    min: "2026-01-01T00:00:00Z"
+    max: "2026-01-31T23:59:59Z"

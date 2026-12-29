@@ -1,0 +1,55 @@
+schemaVersion: 1
+id: mig-charset
+version: 1.0.0
+title: "迁移后的字符集乱码"
+summary: "把客户表从 PostgreSQL 迁到 MySQL 后中文名称变成乱码。定位编码问题并重新正确迁移，保证中文可查询。"
+tags: [迁移]
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: both
+topology: migration
+roles:
+  source:
+    engine: postgresql
+    image: postgres:18
+  target:
+    engine: mysql
+    image: mysql:8.4
+init:
+  - role: source
+    files:
+      - files/init/01-source.sql
+    timeoutSeconds: 60
+  - role: target
+    files:
+      - files/init/02-target.sql
+    timeoutSeconds: 60
+injections:
+  - faultId: MIG-CHARSET-MISMATCH
+    at: prep
+    role: target
+    params:
+      charset: latin1
+checkpoints:
+  - id: row-count
+    title: "目标端行数正确"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM customers"
+      expect:
+        operator: equals
+        value: 2
+  - id: chinese-ok
+    title: "中文名称可正确查询"
+    weight: 2
+    hint: "检查目标库/表字符集，latin1 无法保存中文"
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM customers WHERE name = '张三'"
+      expect:
+        operator: equals
+        value: 1

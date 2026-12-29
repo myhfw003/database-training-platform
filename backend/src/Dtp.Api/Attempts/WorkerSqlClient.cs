@@ -30,6 +30,25 @@ public sealed class WorkerSqlClient(HttpClient http, InternalKeys keys)
         return ((int)resp.StatusCode, text);
     }
 
+    public async Task<(int StatusCode, string Body)> PostContainerControlAsync(
+        long attemptId, string role, string action, CancellationToken ct)
+    {
+        var path = $"/internal/attempts/{attemptId}/containers/{role}/{action}";
+        var body = Encoding.UTF8.GetBytes("{}");
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new ByteArrayContent(body),
+        };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        request.Headers.Add(InternalHmac.TimestampHeader, timestamp);
+        request.Headers.Add(InternalHmac.SignatureHeader, InternalHmac.Sign(keys.HmacKey, "POST", path, timestamp, body));
+
+        using var resp = await http.SendAsync(request, ct);
+        var text = await resp.Content.ReadAsStringAsync(ct);
+        return ((int)resp.StatusCode, text);
+    }
+
     public async Task<(int StatusCode, string Body)> PostIntrospectAsync(long attemptId, string role, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(new { attemptId, role });

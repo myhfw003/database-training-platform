@@ -1,0 +1,53 @@
+schemaVersion: 1
+id: perf-index-choice
+version: 1.0.0
+title: "索引选择与最左前缀"
+summary: "查询按 status 过滤并按 created_at 排序，请设计联合索引让过滤与排序都能命中索引。"
+tags: [索引, 执行计划]
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+checkpoints:
+  - id: composite-index
+    title: "存在包含多列的联合索引"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM (SELECT index_name FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'orders' AND index_name <> 'PRIMARY' GROUP BY index_name HAVING COUNT(*) >= 2) t"
+      expect:
+        operator: gte
+        value: 1
+  - id: leftmost-status
+    title: "联合索引最左列为 status"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM information_schema.statistics s WHERE s.table_schema = DATABASE() AND s.table_name = 'orders' AND s.seq_in_index = 1 AND s.column_name = 'status' AND s.index_name <> 'PRIMARY'"
+      expect:
+        operator: gte
+        value: 1
+  - id: data-intact
+    title: "数据未被误删"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"

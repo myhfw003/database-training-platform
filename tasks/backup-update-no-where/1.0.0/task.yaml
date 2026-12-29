@@ -1,0 +1,61 @@
+schemaVersion: 1
+id: backup-update-no-where
+version: 1.0.0
+title: "无 WHERE 的 UPDATE 全表改错"
+summary: "一条没有条件的 UPDATE 把所有订单状态都改成了 cancelled，请从备份/binlog 找回原状态值。"
+tags: [MySQL]
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+limits:
+  timeoutSeconds: 3600
+injections:
+  - faultId: BIZ-UPDATE-NO-WHERE
+    at: prep
+    role: primary
+    file: files/injections/update-all-status.sql
+checkpoints:
+  - id: row-count
+    title: "订单行数完整"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"
+  - id: status-restored
+    title: "订单状态分布恢复"
+    weight: 2
+    hint: "状态被全部覆盖，需要从故障前的行镜像中找回原值"
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(DISTINCT status) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.distinct.status}"
+  - id: amount-sum
+    title: "订单金额合计一致"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT SUM(amount) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.agg.amount.sum}"

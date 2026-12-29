@@ -1,0 +1,56 @@
+schemaVersion: 1
+id: mig-timezone
+version: 1.0.0
+title: "迁移后时间整体偏移"
+summary: "events 表从源端迁到目标端后所有时间都多了 8 小时。请修正目标端时间并保持一致。"
+tags: [迁移]
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: both
+topology: migration
+roles:
+  source:
+    engine: postgresql
+    image: postgres:18
+  target:
+    engine: mysql
+    image: mysql:8.4
+init:
+  - role: source
+    files:
+      - files/init/01-source.sql
+    timeoutSeconds: 60
+  - role: target
+    files:
+      - files/init/02-target.sql
+    timeoutSeconds: 60
+injections:
+  - faultId: MIG-DATETIME-TIMEZONE-SHIFT
+    at: prep
+    role: target
+    params:
+      table: events
+      column: created_at
+checkpoints:
+  - id: first-event-fixed
+    title: "第一条事件时间恢复为 00:00:00"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM events WHERE created_at = TIMESTAMP '2026-01-01 00:00:00'"
+      expect:
+        operator: equals
+        value: 1
+  - id: second-event-fixed
+    title: "第二条事件时间恢复为 12:00:00"
+    weight: 2
+    hint: "检查时区与 timestamp 类型语义，疑似整体偏移 8 小时"
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM events WHERE created_at = TIMESTAMP '2026-01-02 12:00:00'"
+      expect:
+        operator: equals
+        value: 1

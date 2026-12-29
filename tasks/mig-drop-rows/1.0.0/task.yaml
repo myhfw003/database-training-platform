@@ -1,0 +1,65 @@
+schemaVersion: 1
+id: mig-drop-rows
+version: 1.0.0
+title: "导入静默丢行"
+summary: "源端有 20 行订单，目标端导入后少了 5 行。请找出缺失数据并补齐，使两端行数与金额一致。"
+tags: [迁移]
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: both
+topology: migration
+roles:
+  source:
+    engine: postgresql
+    image: postgres:18
+  target:
+    engine: mysql
+    image: mysql:8.4
+init:
+  - role: source
+    files:
+      - files/init/01-source.sql
+    timeoutSeconds: 60
+  - role: target
+    files:
+      - files/init/02-target.sql
+    timeoutSeconds: 60
+injections:
+  - faultId: MIG-ROWS-SILENTLY-DROPPED
+    at: prep
+    role: target
+    params:
+      table: orders
+      rows: 5
+checkpoints:
+  - id: row-count
+    title: "目标端行数恢复为 20"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: 20
+  - id: distinct-id
+    title: "订单 id 没有缺失或重复"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT COUNT(DISTINCT id) FROM orders"
+      expect:
+        operator: equals
+        value: 20
+  - id: amount-sum
+    title: "金额合计一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: target
+      query: "SELECT SUM(amount) FROM orders"
+      expect:
+        operator: equals
+        value: 210

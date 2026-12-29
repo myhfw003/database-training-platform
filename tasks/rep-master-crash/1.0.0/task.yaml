@@ -1,0 +1,59 @@
+schemaVersion: 1
+id: rep-master-crash
+version: 1.0.0
+title: "主库宕机与恢复演练"
+summary: "主库容器异常退出，业务不可写。请恢复主库服务并确认复制恢复正常。"
+tags: [复制, 主从]
+difficulty: 4
+estimatedMinutes: 35
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: mysql-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+  - role: replica
+    script: builtin:mysql-setup-replication
+    timeoutSeconds: 180
+init:
+  - role: master
+    files:
+      - files/init/01-schema.sql
+    timeoutSeconds: 60
+seedData:
+  - role: master
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: REP-MASTER-CRASH
+    at: prep
+    role: master
+    params:
+      signal: KILL
+checkpoints:
+  - id: master-alive
+    title: "主库数据库可连接"
+    weight: 2
+    validator:
+      type: processCheck
+      role: master
+      check: mysql-ping
+  - id: replication-healthy
+    title: "复制延迟在阈值内且 IO/SQL 线程运行"
+    weight: 2
+    validator:
+      type: replicationLag
+      role: replica
+      maxLagSeconds: 15
+      mustHaveIoRunning: true
+  - id: replica-consistent
+    title: "从库订单数据与主库一致"
+    weight: 2
+    validator:
+      type: sqlAssert
+      role: replica
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"

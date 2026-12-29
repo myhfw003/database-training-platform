@@ -45,6 +45,16 @@ export default function WorkspacePage() {
   const [erDdl, setErDdl] = useState('');
   const [erLocked, setErLocked] = useState(false);
 
+  const controlContainer = async (role: string, action: 'start' | 'stop') => {
+    try {
+      await postJson(`/api/v1/attempts/${attemptId}/containers/${role}/${action}`, {});
+      message.success(action === 'start' ? '已启动容器' : '已停止容器');
+      await refresh();
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '操作失败');
+    }
+  };
+
   const refresh = useCallback(async () => {
     if (!Number.isFinite(attemptId)) return;
     try {
@@ -548,7 +558,40 @@ export default function WorkspacePage() {
                   <Descriptions.Item label="拓扑类型">{attempt.task?.topology}</Descriptions.Item>
                   <Descriptions.Item label="数据库引擎">{attempt.task?.dbEngine}</Descriptions.Item>
                   <Descriptions.Item label="容器角色">
-                    {attempt.containers.length === 0 ? '尚未创建' : attempt.containers.map((c) => `${c.role}（${c.state}）`).join('，')}
+                    {attempt.containers.length === 0
+                      ? '尚未创建'
+                      : attempt.containers.map((c) => `${c.role}（${c.state}）`).join('，')}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="容器控制">
+                    {attempt.task?.topology === 'mysql-replication' || attempt.task?.topology === 'pg-replication' || attempt.task?.topology === 'single' ? (
+                      <Space wrap>
+                        {attempt.containers.map((c) => (
+                          <Space key={c.role}>
+                            <Tag>{c.role}</Tag>
+                            <Button size="small" disabled={!operable} onClick={() => controlContainer(c.role, 'start')}>启动</Button>
+                            <Button size="small" danger disabled={!operable} onClick={() => controlContainer(c.role, 'stop')}>停止</Button>
+                          </Space>
+                        ))}
+                        {(attempt.task?.topology === 'mysql-replication' || attempt.task?.topology === 'pg-replication') && (
+                          <Button
+                            size="small"
+                            disabled={!operable}
+                            onClick={async () => {
+                              try {
+                                await postJson(`/api/v1/attempts/${attemptId}/rebuild-replica`, {});
+                                message.success('已提交重建从库任务');
+                              } catch (e) {
+                                message.error(e instanceof Error ? e.message : '提交失败');
+                              }
+                            }}
+                          >
+                            重建从库
+                          </Button>
+                        )}
+                      </Space>
+                    ) : (
+                      '当前拓扑不提供容器控制'
+                    )}
                   </Descriptions.Item>
                 </Descriptions>
               ),

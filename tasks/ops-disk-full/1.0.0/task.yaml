@@ -1,0 +1,47 @@
+schemaVersion: 1
+id: ops-disk-full
+version: 1.0.0
+title: "数据盘写满"
+summary: "数据目录所在磁盘被写满，写入全部失败。请定位占满磁盘的文件、清理并恢复写入。"
+tags: [MySQL]
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: mysql
+  image: mysql:8.4
+topology: single
+init:
+  - role: primary
+    files:
+      - files/init/01-schema.sql
+
+    timeoutSeconds: 60
+seedData:
+  - role: primary
+    file: files/seed/orders.yaml
+    timeoutSeconds: 120
+injections:
+  - faultId: OPS-DISK-FULL
+    at: prep
+    role: primary
+    params:
+      fillPercent: 95
+checkpoints:
+  - id: disk-ok
+    title: "磁盘使用率低于 100%"
+    weight: 2
+    validator:
+      type: processCheck
+      role: primary
+      check: df-usage
+      path: /var/lib/mysql
+  - id: writable
+    title: "订单表仍可写入"
+    weight: 1
+    validator:
+      type: sqlAssert
+      role: primary
+      query: "SELECT COUNT(*) FROM orders"
+      expect:
+        operator: equals
+        value: "${truth:orders.rowCount}"
