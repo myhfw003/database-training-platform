@@ -10,6 +10,7 @@ using Dtp.Api.Er;
 using Dtp.Api.Packages;
 using Dtp.Api.Realtime;
 using Dtp.Shared;
+using Dtp.Shared.Storage;
 using Dtp.Shared.Health;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -37,7 +38,6 @@ builder.Host.UseSerilog((ctx, cfg) =>
 
 var metadataCs = builder.Configuration.GetConnectionString("Metadata")
                  ?? "Host=localhost;Port=5432;Database=dtp;Username=dtp;Password=dtp";
-var fileStoreEndpoint = builder.Configuration["FileStore:Endpoint"] ?? "http://localhost:8333";
 
 var jwtOptions = new JwtOptions();
 builder.Configuration.GetSection(JwtOptions.SectionName).Bind(jwtOptions);
@@ -223,7 +223,7 @@ app.UseMiddleware<CurrentUserMiddleware>();
 app.UseMiddleware<AbuseRateLimitMiddleware>();
 app.UseAuthorization();
 
-app.MapGet("/healthz", async (DtpDbContext db, IHttpClientFactory httpFactory) =>
+app.MapGet("/healthz", async (DtpDbContext db, ObjectStorageClient objectStore, IHttpClientFactory httpFactory, HttpContext httpContext) =>
 {
     var entries = new List<HealthEntry> { new("self", HealthEntry.Healthy) };
 
@@ -239,17 +239,32 @@ app.MapGet("/healthz", async (DtpDbContext db, IHttpClientFactory httpFactory) =
         entries.Add(new("postgres", HealthEntry.Unhealthy, ex.GetBaseException().Message));
     }
 
-    try
+    if (objectStore.Enabled)
     {
-        var http = httpFactory.CreateClient("probe");
-        using var resp = await http.GetAsync(fileStoreEndpoint);
-        entries.Add((int)resp.StatusCode < 500
-            ? new("seaweedfs", HealthEntry.Healthy, $"HTTP {(int)resp.StatusCode}")
-            : new("seaweedfs", HealthEntry.Unhealthy, $"HTTP {(int)resp.StatusCode}"));
+        try
+        {
+            var bucketOk = await objectStore.HeadBucketAsync(httpContext.RequestAborted);
+            entries.Add(bucketOk
+                ? new("minio", HealthEntry.Healthy, $"bucket {objectStore.Bucket} ok")
+                : new("minio", HealthEntry.Unhealthy, $"bucket {objectStore.Bucket} 不存在或不可访问"));
+        }
+        catch (Exception ex)
+        {
+            entries.Add(new("minio", HealthEntry.Unhealthy, ex.GetBaseException().Message));
+        }
     }
-    catch (Exception ex)
+    else
     {
-        entries.Add(new("seaweedfs", HealthEntry.Unhealthy, ex.GetBaseException().Message));
+        try
+        {
+            var dataDir = builder.Configuration["Storage:DataDir"] ?? "/data/dtp";
+            Directory.CreateDirectory(dataDir);
+            entries.Add(new("storage", HealthEntry.Healthy, "本地文件存储"));
+        }
+        catch (Exception ex)
+        {
+            entries.Add(new("storage", HealthEntry.Unhealthy, ex.GetBaseException().Message));
+        }
     }
 
     var json = HealthReport.ToJson("api", entries, DateTimeOffset.UtcNow);
@@ -289,6 +304,25 @@ app.MapHub<AttemptsHub>("/hubs/attempts");
 
 app.Run();
 
+static async Task EnsureBucketWithRetryAsync(ObjectStorageClient objectStore, Microsoft.Extensions.Logging.ILogger log)
+{
+    for (var attempt = 1; attempt <= 5; attempt++)
+    {
+        try
+        {
+            await objectStore.EnsureBucketAsync(CancellationToken.None);
+            log.LogInformation("object storage bucket {Bucket} ready", objectStore.Bucket);
+            return;
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning("ensure bucket {Bucket} attempt {Attempt} failed: {Message}", objectStore.Bucket, attempt, ex.GetBaseException().Message);
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+    }
+    log.LogError("object storage bucket {Bucket} could not be ensured; uploads will fail until storage is reachable", objectStore.Bucket);
+}
+
 static async Task UpdateSchemaVersionAsync(DtpDbContext db, string version)
 {
     await db.Database.ExecuteSqlRawAsync("""
@@ -311,6 +345,11 @@ static async Task TryMigrateAndSeedAsync(WebApplication app)
             await db.Database.MigrateAsync();
             await UpdateSchemaVersionAsync(db, "m1");
             await DatabaseSeeder.SeedAsync(db, app.Configuration, hasher, log);
+            var objectStore = scope.ServiceProvider.GetRequiredService<ObjectStorageClient>();
+            if (objectStore.Enabled)
+            {
+                await EnsureBucketWithRetryAsync(objectStore, log);
+            }
             log.LogInformation("metadata database migrated and seeded");
             return;
         }
@@ -325,7 +364,7 @@ static async Task TryMigrateAndSeedAsync(WebApplication app)
 
 static Dtp.Shared.Storage.ObjectStorageClient BuildObjectStore(IConfiguration config) =>
     new(new Dtp.Shared.Storage.ObjectStorageSettings(
-        Endpoint: config["FileStore:Endpoint"] ?? "http://localhost:8333",
+        Endpoint: config["FileStore:Endpoint"] ?? "http://localhost:9000",
         UseS3: bool.TryParse(config["FileStore:UseS3"], out var useS3) && useS3,
         Bucket: config["FileStore:Bucket"] ?? "dtp",
         AccessKey: config["FileStore:AccessKey"] ?? "",

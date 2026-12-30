@@ -80,6 +80,39 @@ public class ObjectStorageClientTests
     }
 
     [Fact]
+    public async Task EnsureBucketAsync_CreatesBucket_AndTreatsConflictAsSuccess()
+    {
+        var handler = new CaptureHandler();
+        using var client = new ObjectStorageClient(Settings(), new FixedTime(), handler);
+        await client.EnsureBucketAsync(CancellationToken.None);
+        Assert.Equal(HttpMethod.Put, handler.Request!.Method);
+        Assert.Equal("http://s3.local:8333/dtp", handler.Request.RequestUri!.ToString());
+        Assert.True(handler.Request.Headers.Contains("Authorization"));
+
+        handler.ResponseCode = HttpStatusCode.Conflict;
+        handler.ResponseBody = Encoding.UTF8.GetBytes("<?xml version=\"1.0\"?><Error><Code>BucketAlreadyOwnedByYou</Code></Error>");
+        await client.EnsureBucketAsync(CancellationToken.None);
+
+        handler.ResponseCode = HttpStatusCode.Forbidden;
+        handler.ResponseBody = Encoding.UTF8.GetBytes("<Error><Code>AccessDenied</Code></Error>");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.EnsureBucketAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task HeadBucketAsync_ReturnsTrueWhen200_FalseWhen404Or403()
+    {
+        var handler = new CaptureHandler { ResponseCode = HttpStatusCode.OK };
+        using var client = new ObjectStorageClient(Settings(), new FixedTime(), handler);
+        Assert.True(await client.HeadBucketAsync(CancellationToken.None));
+        Assert.Equal(HttpMethod.Head, handler.Request!.Method);
+
+        handler.ResponseCode = HttpStatusCode.NotFound;
+        Assert.False(await client.HeadBucketAsync(CancellationToken.None));
+        handler.ResponseCode = HttpStatusCode.Forbidden;
+        Assert.False(await client.HeadBucketAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task PutAsync_ThrowsOnServerError()
     {
         var handler = new CaptureHandler { ResponseCode = HttpStatusCode.Forbidden, ResponseBody = Encoding.UTF8.GetBytes("<Error>AccessDenied</Error>") };

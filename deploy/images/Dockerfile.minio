@@ -1,0 +1,7 @@
+# 由 deploy/scripts/build-minio-image.sh 构建：上下文目录需包含编译好的 minio 二进制
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates
+COPY minio /usr/local/bin/minio
+RUN chmod +x /usr/local/bin/minio
+EXPOSE 9000 9001
+ENTRYPOINT ["minio"]

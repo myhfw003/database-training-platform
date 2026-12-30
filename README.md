@@ -11,13 +11,13 @@
 | M0 | 仓库骨架与基础设施（后端解决方案、EF 迁移骨架、compose、部署脚本、前端骨架） | 已完成（代码级；本机无 Docker，`docker compose up` 未实测） |
 | M1 | 开放注册、场景目录、故障案例入口（后端接口、种子数据、SignalR Hub 骨架） | 已完成（代码级；无数据库环境未做接口联调） |
 | M2 | 单节点沙箱、队列、状态机、终端与 SQL 网关 | 已完成（代码级；本机无 Docker/PostgreSQL，未做容器与接口联调） |
-| M3 | 实验包、参数化、校验器、实时完成度 | 完成（代码级）：参数派生/渲染、完成度与提示折减、实时判定与九种校验器、周期判定、进度推送；实验包上传+静态检查、试运行、发布；数据生成器与真值写入；沙箱 init/seed 初始化。对象存储（SeaweedFS S3）暂以 /data/dtp 共享目录替代，未联调 |
+| M3 | 实验包、参数化、校验器、实时完成度 | 完成（代码级）：参数派生/渲染、完成度与提示折减、实时判定与九种校验器、周期判定、进度推送；实验包上传+静态检查、试运行、发布；数据生成器与真值写入；沙箱 init/seed 初始化。对象存储已切换为 MinIO（S3 兼容，官方镜像下架，由 build-minio-image.sh 源码构建） |
 | M6（后端） | ER 模型版本持久化（乐观锁、20 版保留、终态冻结）、正向 DDL（MySQL/PG）、反向导入（information_schema）、erModelAssert 判定 | 后端完成（代码级）；画布前端待做 |
 | M7（用户端部分） | 正式前端：登录/注册、场景广场+故障案例、实验详情、工作区（任务说明/完成度/提示/立即检查、SQL 工作台、简易终端、文件、ER 建模、拓扑）、我的记录；SignalR 订阅 + 轮询兜底 | 完成（构建通过，未与后端联调） |
 | M4（故障注入） | 故障注入执行器（BIZ sql、OPS container/control）、`files/injections` 解包与注入脚本、40 个故障目录类型种子、注入时机校验 | 完成（代码级，未在 Docker 环境实测）：BIZ 全部、OPS-DISK-FULL / SERVICE-STOPPED / BACKUP-FILE-TRUNCATED / LOCK-CONTENTION / DEADLOCK / CONNECTION-EXHAUSTED / SLOW-QUERY / CONFIG-OVERRIDE / BINLOG-DISABLED；OPS-DATA-DIR-CORRUPT 与 MIG/REP 执行器待 M5 |
 | M5（主从与迁移拓扑） | 多节点编排（mysql-replication / pg-replication / migration）、内置拓扑脚本（mysql-setup-replication、mysql-rebuild-replica、pg-setup-replication、pg-reset-standby）、topologySetup 执行、rebuild_replica 作业与接口、MIG/REP 全部故障类型注入（含 OPS-DATA-DIR-CORRUPT）、工具箱镜像定义与白名单 | 完成（代码级，未在 Docker 环境实测）；REP-SERVER-ID-DUPLICATE 限定 MySQL 拓扑（PG 无 server_id 语义），REP-SKIPPED-TRANSACTION 在 PG 上按文档无等价操作，通过“重建从库”恢复 |
 | M7（管理端与发布端） | 发布者页面（上传/校验/试运行/发布/我的实验包/统计）、`GET /api/v1/packages`、`GET /api/v1/me/stats`、`GET /api/v1/packages/{slug}/versions/{version}/trial`；管理员页面（用户管理、平台配置、系统状态、实验包下线与全平台统计）及对应接口 | 完成（前端构建通过，未与后端联调） |
-| M8（内置任务包与导入） | 22 个内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04）、试运行 100% 门禁脚本 `verify-builtin-tasks.sh` 与 50 并发压测脚本 `load-test.sh` | 完成；已在 Docker 29.10 + 用户态 PostgreSQL 17 真实联调通过：single（er-order-design、perf-index-choice、seed-bulk-insert 100%）、mysql-replication（rep-sql-thread-stopped）、pg-replication（试运行 100%→发布门禁）、migration（mig-charset）、OPS-SERVICE-STOPPED 容器启停→100%、内置包导入幂等、compose 整套部署（init-platform/healthcheck，SeaweedFS 未接入阶段用占位容器通过健康检查）、backup-db + pg_restore 恢复演练、50 并发读接口压测（P95≈21ms）、pack-offline 生成 675MB 离线包并 load-offline 校验通过。真实 SeaweedFS S3 接入与镜像仍需外网构建机打包 |
+| M8（内置任务包与导入） | 22 个内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04）、试运行 100% 门禁脚本 `verify-builtin-tasks.sh` 与 50 并发压测脚本 `load-test.sh` | 完成；已在 Docker 29.10 + 用户态 PostgreSQL 17 真实联调通过：single（er-order-design、perf-index-choice、seed-bulk-insert 100%）、mysql-replication（rep-sql-thread-stopped）、pg-replication（试运行 100%→发布门禁）、migration（mig-charset）、OPS-SERVICE-STOPPED 容器启停→100%、内置包导入幂等、compose 整套部署（init-platform/healthcheck；对象存储切换为 MinIO 后本地以源码构建镜像联调）、backup-db + pg_restore 恢复演练、50 并发读接口压测（P95≈21ms）、pack-offline 生成 675MB 离线包并 load-offline 校验通过。MinIO 真实镜像联调见本轮记录 |
 
 ## 目录结构
 
@@ -68,7 +68,7 @@ npm run dev
 
 ```bash
 cd deploy
-cp .env.example .env      # 填写 POSTGRES_PASSWORD、JWT_SIGNING_KEY、INTERNAL_HMAC_KEY、SEAWEEDFS_TAG、BOOTSTRAP_ADMIN_* 等
+cp .env.example .env      # 填写 POSTGRES_PASSWORD、JWT_SIGNING_KEY、INTERNAL_HMAC_KEY、MINIO_ROOT_PASSWORD、BOOTSTRAP_ADMIN_* 等
 docker compose up -d
 ./scripts/init-platform.sh
 ```

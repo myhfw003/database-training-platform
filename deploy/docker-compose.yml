@@ -1,5 +1,5 @@
 # 数据库训练平台 · 单机 Docker Compose 部署（07 §1）
-# 使用前：cp .env.example .env，填写全部必填项（尤其是 SEAWEEDFS_TAG）。
+# 使用前：cp .env.example .env，填写全部必填项（尤其是 MINIO_TAG / MINIO_ROOT_PASSWORD）。
 # 镜像 tag 一律在 .env 中固定，不使用 latest。
 
 name: dtp
@@ -53,12 +53,12 @@ services:
     environment:
       ASPNETCORE_URLS: http://0.0.0.0:8080
       ConnectionStrings__Metadata: "Host=postgres;Port=5432;Database=dtp;Username=${POSTGRES_USER:?set POSTGRES_USER in .env};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
-      FileStore__Endpoint: http://seaweedfs:8333
-      # 公测 P0：任务包 zip 存入 S3 兼容对象存储（SeaweedFS S3，内网 dtp-net 不对外暴露）
+      FileStore__Endpoint: http://minio:9000
+      # 公测：任务包 zip 存入 S3 兼容对象存储（MinIO，仅内网 dtp-net 可达，不发布端口）
       FileStore__UseS3: "true"
-      FileStore__Bucket: dtp
-      FileStore__AccessKey: ${SEAWEEDFS_ACCESS_KEY:-}
-      FileStore__SecretKey: ${SEAWEEDFS_SECRET_KEY:-}
+      FileStore__Bucket: ${MINIO_BUCKET:-dtp}
+      FileStore__AccessKey: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      FileStore__SecretKey: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
       Worker__InternalBaseUrl: http://worker:5101
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
@@ -75,7 +75,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      seaweedfs:
+      minio:
         condition: service_healthy
     healthcheck:
       test:
@@ -104,12 +104,12 @@ services:
       Docker__SocketPath: /var/run/docker.sock
       Worker__Concurrency: "5"
       Security__AllowCustomCheck: "false"
-      FileStore__Endpoint: http://seaweedfs:8333
-      # 公测 P0：任务包 zip 存入 S3 兼容对象存储（SeaweedFS S3，内网 dtp-net 不对外暴露）
+      FileStore__Endpoint: http://minio:9000
+      # 公测：任务包 zip 存入 S3 兼容对象存储（MinIO，仅内网 dtp-net 可达，不发布端口）
       FileStore__UseS3: "true"
-      FileStore__Bucket: dtp
-      FileStore__AccessKey: ${SEAWEEDFS_ACCESS_KEY:-}
-      FileStore__SecretKey: ${SEAWEEDFS_SECRET_KEY:-}
+      FileStore__Bucket: ${MINIO_BUCKET:-dtp}
+      FileStore__AccessKey: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      FileStore__SecretKey: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
       Internal__HmacKey: ${INTERNAL_HMAC_KEY:?set INTERNAL_HMAC_KEY in .env}
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Storage__DataDir: /data/dtp
@@ -122,7 +122,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      seaweedfs:
+      minio:
         condition: service_healthy
     healthcheck:
       test:
@@ -155,24 +155,20 @@ services:
       start_period: 15s
     logging: *default-logging
 
-  seaweedfs:
-    image: chrislusf/seaweedfs:${SEAWEEDFS_TAG:?set SEAWEEDFS_TAG in .env}
+  minio:
+    # 官方镜像已随 MinIO 仓库归档下架：由 deploy/scripts/build-minio-image.sh 从固定 tag 源码构建 dtp/minio:<MINIO_TAG>
+    image: dtp/minio:${MINIO_TAG:?set MINIO_TAG in .env}
     restart: unless-stopped
-    command:
-      - server
-      - -dir=/data
-      - -master.port=9333
-      - -volume.port=8080
-      - -filer
-      - -filer.port=8888
-      - -s3
-      - -s3.port=8333
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     volumes:
-      - sw-data:/data
+      - minio-data:/data
     networks:
       - dtp-net
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/minio/health/live || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -180,13 +176,13 @@ services:
     logging: *default-logging
 
 networks:
-  # 内部网络：api/worker/postgres/seaweedfs 互通，不发布端口到宿主机
+  # 内部网络：api/worker/postgres/minio 互通，不发布端口到宿主机
   dtp-net:
     internal: true
-  # 边缘网络：仅 nginx 接入并发布 80
+  # 边缘网络：仅 nginx 接入并发布 80/443
   dtp-edge: {}
 
 volumes:
   nginx-certs:
   pg-data: {}
-  sw-data: {}
+  minio-data: {}

@@ -553,7 +553,7 @@ public sealed class PackageStorage(
     {
         if (objectStore.Enabled)
         {
-            // 公测 P0：对象存储启用时写入 S3 兼容存储（SeaweedFS/MinIO），本地磁盘仅作缓存/开发回退
+            // 公测 P0：对象存储启用时写入 S3 兼容存储（MinIO），本地磁盘仅作缓存/开发回退
             await objectStore.PutAsync($"{slug}/{version}/package.zip", zipBytes, "application/zip", ct);
             return;
         }

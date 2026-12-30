@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安装宿主机定时任务（07 §5、§6，公测 P1）：健康检查/告警每 5 分钟、元数据库备份每日 02:00、对象存储快照 02:30、恢复演练每周日 03:00。
+# 安装宿主机定时任务（07 §5、§6，公测 P1）：健康检查/告警每 5 分钟、元数据库备份每日 02:00、对象存储（MinIO）快照 02:30、恢复演练每周日 03:00。
 # 用法：sudo deploy/scripts/install-cron.sh [/opt/dtp]
 set -euo pipefail
 
@@ -21,7 +21,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # 元数据库每日备份（02:00）
 0 2 * * * root $REPO_DIR/deploy/scripts/backup-db.sh >> $LOG_DIR/backup.log 2>&1
 # 对象存储硬链接快照（02:30）
-30 2 * * * root $REPO_DIR/deploy/scripts/backup-sw.sh >> $LOG_DIR/backup-sw.log 2>&1
+30 2 * * * root $REPO_DIR/deploy/scripts/backup-minio.sh >> $LOG_DIR/backup-minio.log 2>&1
 # 备份恢复演练（每周日 03:00，恢复到临时库校验后删除）
 0 3 * * 0 root $REPO_DIR/deploy/scripts/restore-drill.sh >> $LOG_DIR/restore-drill.log 2>&1
 CRON

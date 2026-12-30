@@ -10,7 +10,7 @@ OUT_DIR="${1:-$DEPLOY_DIR/offline}"
 
 cd "$DEPLOY_DIR"
 if [[ ! -f .env ]]; then
-  echo "[pack] 缺少 deploy/.env，请先 cp .env.example .env 并填写（至少 DTP_TAG 与 SEAWEEDFS_TAG）" >&2
+  echo "[pack] 缺少 deploy/.env，请先 cp .env.example .env 并填写（至少 DTP_TAG 与 MINIO_TAG）" >&2
   exit 1
 fi
 set -a
@@ -19,11 +19,11 @@ source .env
 set +a
 
 : "${DTP_TAG:?DTP_TAG 未设置}"
-: "${SEAWEEDFS_TAG:?SEAWEEDFS_TAG 未设置}"
+: "${MINIO_TAG:?MINIO_TAG 未设置}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:16}"
 
 PLATFORM_IMAGES=("dtp-api:${DTP_TAG}" "dtp-worker:${DTP_TAG}" "dtp-nginx:${DTP_TAG}")
-DEP_IMAGES=("${POSTGRES_IMAGE}" "chrislusf/seaweedfs:${SEAWEEDFS_TAG}")
+DEP_IMAGES=("${POSTGRES_IMAGE}" "dtp/minio:${MINIO_TAG}")
 # 沙箱镜像（M2 起需要）：存在 SANDBOX_IMAGES 时一并打包，空格分隔
 if [[ -n "${SANDBOX_IMAGES:-}" ]]; then
   # shellcheck disable=SC2206
@@ -37,6 +37,11 @@ docker build -f images/Dockerfile.worker -t "dtp-worker:${DTP_TAG}" "$REPO_DIR"
 docker build -f images/Dockerfile.nginx -t "dtp-nginx:${DTP_TAG}" --build-arg "NGINX_IMAGE=${NGINX_IMAGE:-nginx:1.28-alpine}" "$REPO_DIR"
 
 echo "[pack] 拉取依赖镜像"
+# MinIO 官方镜像已下架：本地无 dtp/minio:<MINIO_TAG> 时从固定 tag 源码构建（需 go >= 1.24）
+if ! docker image inspect "dtp/minio:${MINIO_TAG}" >/dev/null 2>&1; then
+  echo "[pack] 本地不存在 dtp/minio:${MINIO_TAG}，开始从源码构建"
+  MINIO_TAG="$MINIO_TAG" "$SCRIPT_DIR/build-minio-image.sh"
+fi
 for img in "${DEP_IMAGES[@]}"; do
   if [[ "${FORCE_PULL:-0}" == "1" ]] || ! docker image inspect "$img" >/dev/null 2>&1; then
     docker pull "$img"

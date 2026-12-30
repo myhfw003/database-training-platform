@@ -80,7 +80,7 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IOptions<Orchestratio
 builder.Services.AddSingleton(internalKeys);
 builder.Services.AddSingleton(new WorkerStore(metadataCs));
 builder.Services.AddSingleton(new Dtp.Shared.Storage.ObjectStorageClient(new Dtp.Shared.Storage.ObjectStorageSettings(
-    Endpoint: builder.Configuration["FileStore:Endpoint"] ?? "http://localhost:8333",
+    Endpoint: builder.Configuration["FileStore:Endpoint"] ?? "http://localhost:9000",
     UseS3: bool.TryParse(builder.Configuration["FileStore:UseS3"], out var fileStoreS3) && fileStoreS3,
     Bucket: builder.Configuration["FileStore:Bucket"] ?? "dtp",
     AccessKey: builder.Configuration["FileStore:AccessKey"] ?? "",

@@ -5,6 +5,7 @@ using Dtp.Api.Data;
 using Dtp.Api.Data.Entities;
 using Dtp.Shared;
 using Dtp.Shared.Health;
+using Dtp.Shared.Storage;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dtp.Api.Admin;
@@ -20,7 +21,7 @@ public static class MetricsEndpoints
         app.MapGet("/metrics", GetMetrics).AllowAnonymous();
     }
 
-    private static async Task<IResult> GetMetrics(DtpDbContext db, IConfiguration config, IHttpClientFactory httpFactory)
+    private static async Task<IResult> GetMetrics(DtpDbContext db, IConfiguration config, IHttpClientFactory httpFactory, ObjectStorageClient objectStore)
     {
         var sb = new StringBuilder();
         var inv = CultureInfo.InvariantCulture;
@@ -65,14 +66,20 @@ public static class MetricsEndpoints
         // 组件连通性
         double pgUp = 0, swUp = 0, workerUp = 0;
         try { pgUp = await db.Database.CanConnectAsync() ? 1 : 0; } catch { pgUp = 0; }
-        try
+        if (objectStore.Enabled)
         {
-            var http = httpFactory.CreateClient("probe");
-            var endpoint = config["FileStore:Endpoint"] ?? "http://localhost:8333";
-            using var resp = await http.GetAsync(endpoint);
-            swUp = (int)resp.StatusCode < 500 ? 1 : 0;
+            try { swUp = await objectStore.HeadBucketAsync(CancellationToken.None) ? 1 : 0; }
+            catch { swUp = 0; }
         }
-        catch { swUp = 0; }
+        else
+        {
+            try
+            {
+                Directory.CreateDirectory(config["Storage:DataDir"] ?? "/data/dtp");
+                swUp = 1;
+            }
+            catch { swUp = 0; }
+        }
         try
         {
             var http = httpFactory.CreateClient("probe");
@@ -83,7 +90,7 @@ public static class MetricsEndpoints
         catch { workerUp = 0; }
         sb.Append("# HELP dtp_up 依赖组件存活（1=正常，0=异常）\n# TYPE dtp_up gauge\n");
         sb.Append($"dtp_up{{component=\"postgres\"}} {pgUp.ToString(inv)}\n");
-        sb.Append($"dtp_up{{component=\"seaweedfs\"}} {swUp.ToString(inv)}\n");
+        sb.Append($"dtp_up{{component=\"{(objectStore.Enabled ? "minio" : "storage")}\"}} {swUp.ToString(inv)}\n");
         sb.Append($"dtp_up{{component=\"worker\"}} {workerUp.ToString(inv)}\n");
 
         // 数据目录磁盘

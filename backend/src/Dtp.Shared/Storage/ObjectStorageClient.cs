@@ -31,7 +31,7 @@ public sealed class ObjectStorageClient : IDisposable
     public ObjectStorageClient(ObjectStorageSettings settings, TimeProvider? timeProvider = null, HttpMessageHandler? handler = null)
     {
         _timeProvider = timeProvider ?? TimeProvider.System;
-        Endpoint = (string.IsNullOrWhiteSpace(settings.Endpoint) ? "http://localhost:8333" : settings.Endpoint).TrimEnd('/');
+        Endpoint = (string.IsNullOrWhiteSpace(settings.Endpoint) ? "http://localhost:9000" : settings.Endpoint).TrimEnd('/');
         Enabled = settings.UseS3;
         Bucket = string.IsNullOrWhiteSpace(settings.Bucket) ? "dtp" : settings.Bucket;
         _accessKey = settings.AccessKey ?? "";
@@ -83,6 +83,49 @@ public sealed class ObjectStorageClient : IDisposable
         return true;
     }
 
+    /// <summary>确保存储桶存在（PUT /{bucket}；已存在视为成功）。MinIO 不会自动建桶，API 启动时调用。</summary>
+    public async Task EnsureBucketAsync(CancellationToken ct)
+    {
+        using var req = BuildBucketRequest(HttpMethod.Put, null);
+        using var resp = await _http.SendAsync(req, ct);
+        if (resp.StatusCode == HttpStatusCode.Conflict)
+        {
+            return;
+        }
+        if (resp.IsSuccessStatusCode)
+        {
+            return;
+        }
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (body.Contains("BucketAlreadyOwnedByYou", StringComparison.OrdinalIgnoreCase)
+            || body.Contains("BucketAlreadyExists", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"对象存储建桶失败 HTTP {(int)resp.StatusCode}：{Truncate(body)}");
+    }
+
+    /// <summary>探测存储桶是否可用（HEAD /{bucket}）。</summary>
+    public async Task<bool> HeadBucketAsync(CancellationToken ct)
+    {
+        using var req = BuildBucketRequest(HttpMethod.Head, null);
+        using var resp = await _http.SendAsync(req, ct);
+        if (resp.IsSuccessStatusCode) return true;
+        if (resp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden) return false;
+        throw new InvalidOperationException($"对象存储探测失败 HTTP {(int)resp.StatusCode}");
+    }
+
+    private HttpRequestMessage BuildBucketRequest(HttpMethod method, byte[]? body)
+    {
+        var uri = new Uri($"{Endpoint}/{Uri.EscapeDataString(Bucket)}");
+        var req = new HttpRequestMessage(method, uri);
+        if (body is not null)
+        {
+            req.Content = new ByteArrayContent(body);
+        }
+        return Authorize(req, body);
+    }
+
     private HttpRequestMessage BuildRequest(HttpMethod method, string key, byte[]? body, string? contentType)
     {
         var escapedKey = string.Join('/', key.Split('/').Select(Uri.EscapeDataString));
@@ -96,10 +139,16 @@ public sealed class ObjectStorageClient : IDisposable
                 req.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
             }
         }
+        return Authorize(req, body);
+    }
+
+    private HttpRequestMessage Authorize(HttpRequestMessage req, byte[]? body)
+    {
         if (string.IsNullOrEmpty(_accessKey))
         {
             return req;
         }
+        var uri = req.RequestUri!;
 
         var payloadHash = Hex(SHA256.HashData(body ?? []));
         var now = _timeProvider.GetUtcNow();
@@ -115,7 +164,7 @@ public sealed class ObjectStorageClient : IDisposable
             $"x-amz-content-sha256:{payloadHash}\n" +
             $"x-amz-date:{amzDate}\n";
         var canonicalRequest =
-            $"{method.Method}\n{uri.AbsolutePath}\n\n{canonicalHeaders}\n{signedHeaders}\n{payloadHash}";
+            $"{req.Method.Method}\n{uri.AbsolutePath}\n\n{canonicalHeaders}\n{signedHeaders}\n{payloadHash}";
         var scope = $"{dateStamp}/{_region}/s3/aws4_request";
         var stringToSign =
             $"AWS4-HMAC-SHA256\n{amzDate}\n{scope}\n{Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRequest)))}";
