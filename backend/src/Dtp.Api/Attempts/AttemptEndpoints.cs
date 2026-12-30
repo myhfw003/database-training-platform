@@ -210,7 +210,7 @@ public static class AttemptEndpoints
         return Results.Json(new
         {
             id = attempt.Id,
-            status = attempt.Status.ToString(),
+            status = attempt.Status.ToString().ToLowerInvariant(),
             completion = attempt.Completion,
             queuePosition,
             deadlineAt = attempt.DeadlineAt,

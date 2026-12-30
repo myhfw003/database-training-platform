@@ -63,16 +63,21 @@ public sealed class PackageProvisioner(
         var packagesRoot = Path.GetFullPath(Path.Combine(_sandbox.DataDir, "packages"));
         var zipPath = Path.GetFullPath(Path.Combine(packagesRoot, info.PackageObjectKey.Replace('\\', '/')));
         if (!zipPath.StartsWith(packagesRoot, StringComparison.Ordinal)) return null;
-        if (!File.Exists(zipPath) && objectStore.Enabled)
+        if (objectStore.Enabled)
         {
-            // 公测 P0：对象存储为权威副本，Worker 本地仅按需缓存
+            // 公测 P0：对象存储为权威副本，Worker 本地仅作缓存；同 slug@version 内容更新（内置包重新导入）时必须刷新缓存
             var bytes = await objectStore.GetAsync(info.PackageObjectKey, ct);
             if (bytes is not null)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
-                var tmp = zipPath + ".part";
-                await File.WriteAllBytesAsync(tmp, bytes, ct);
-                File.Move(tmp, zipPath, overwrite: true);
+                var needsWrite = !File.Exists(zipPath)
+                    || !(await File.ReadAllBytesAsync(zipPath, ct)).AsSpan().SequenceEqual(bytes);
+                if (needsWrite)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!);
+                    var tmp = zipPath + ".part";
+                    await File.WriteAllBytesAsync(tmp, bytes, ct);
+                    File.Move(tmp, zipPath, overwrite: true);
+                }
             }
         }
         if (!File.Exists(zipPath)) return null;

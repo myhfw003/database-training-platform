@@ -209,6 +209,8 @@ public static class ErEndpoints
             return ApiResults.BadRequest("introspect_failed", message);
         }
         var modelEl = doc.RootElement.GetProperty("model");
+        // using 会在返回前释放 doc；返回对象里的 JsonElement 必须独立克隆，否则响应序列化时报 ObjectDisposedException
+        var modelCopy = modelEl.Clone();
 
         var latestVersion = await db.ErModels.Where(m => m.AttemptId == id).MaxAsync(m => (int?)m.Version) ?? 0;
         var entity = new ErModel
@@ -221,7 +223,7 @@ public static class ErEndpoints
         };
         db.ErModels.Add(entity);
         await db.SaveChangesAsync();
-        return Results.Json(new { version = entity.Version, model = modelEl });
+        return Results.Json(new { version = entity.Version, model = modelCopy });
     }
 
     private static string? NormalizeEngine(string? engine)

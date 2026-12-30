@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
-  Alert, App, Button, Card, Descriptions, Input, List, Progress, Space, Spin, Table, Tabs, Tag, Typography,
+  Alert, App, Button, Card, Descriptions, Input, List, Progress, Select, Space, Spin, Table, Tabs, Tag, Typography,
 } from 'antd';
 import {
   api, auth, postJson, putJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
@@ -24,6 +24,8 @@ export default function WorkspacePage() {
   const [progress, setProgress] = useState<ProgressInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('brief');
+  // 当前操作的数据库角色：multi 拓扑（master/replica、source/target、primary/standby）必须按角色选择
+  const [dbRole, setDbRole] = useState('primary');
 
   // SQL 工作台
   const [sql, setSql] = useState('SELECT 1;');
@@ -34,6 +36,7 @@ export default function WorkspacePage() {
   const [termOutput, setTermOutput] = useState('');
   const [termInput, setTermInput] = useState('');
   const wsRef = useRef<WebSocket | null>(null);
+  const wsRoleRef = useRef<string | null>(null);
   const [termConnected, setTermConnected] = useState(false);
 
   // 工作区文件
@@ -77,6 +80,13 @@ export default function WorkspacePage() {
     return () => clearInterval(timer);
   }, [refresh]);
 
+  // 拓扑就绪后把默认角色对齐到实际容器角色（主从/迁移实验没有 primary）
+  useEffect(() => {
+    if (attempt && attempt.containers.length > 0 && !attempt.containers.some((c) => c.role === dbRole)) {
+      setDbRole(attempt.containers[0].role);
+    }
+  }, [attempt, dbRole]);
+
   // SignalR 实时事件（同时保留 2 秒轮询兜底）
   useEffect(() => {
     if (!Number.isFinite(attemptId)) return;
@@ -97,25 +107,35 @@ export default function WorkspacePage() {
     };
   }, [attemptId, refresh]);
 
-  // 进入终端标签时自动申请 ticket 并连接
+  // 进入终端标签时自动申请 ticket 并连接；切换角色时断开重连
   useEffect(() => {
+    if (wsRef.current && wsRoleRef.current !== dbRole) {
+      wsRef.current.close();
+      wsRef.current = null;
+      wsRoleRef.current = null;
+    }
     if (activeTab !== 'terminal' || !attempt || !OPERABLE.includes(attempt.status) || wsRef.current) return;
     let cancelled = false;
     (async () => {
       try {
-        const t = await postJson<{ ticket: string; role: string }>(`/api/v1/attempts/${attemptId}/terminal-ticket`, { role: 'primary' });
+        const t = await postJson<{ ticket: string; role: string }>(`/api/v1/attempts/${attemptId}/terminal-ticket`, { role: dbRole });
         if (cancelled) return;
         const proto = location.protocol === 'https:' ? 'wss' : 'ws';
         const ws = new WebSocket(`${proto}://${location.host}/terminal/ws?ticket=${encodeURIComponent(t.ticket)}&role=${encodeURIComponent(t.role)}`);
         wsRef.current = ws;
+        wsRoleRef.current = dbRole;
         ws.onopen = () => {
           setTermConnected(true);
           ws.send(JSON.stringify({ type: 'resize', cols: 120, rows: 30 }));
         };
         ws.onmessage = (ev) => setTermOutput((prev) => (prev + String(ev.data)).slice(-20000));
         ws.onclose = () => {
-          setTermConnected(false);
-          wsRef.current = null;
+          // 切换角色时会先关闭旧连接再新建，避免旧连接的 onclose 把新连接引用清空
+          if (wsRef.current === ws) {
+            setTermConnected(false);
+            wsRef.current = null;
+            wsRoleRef.current = null;
+          }
         };
         ws.onerror = () => setTermConnected(false);
       } catch (e) {
@@ -125,7 +145,7 @@ export default function WorkspacePage() {
     return () => {
       cancelled = true;
     };
-  }, [activeTab, attempt, attemptId, message]);
+  }, [activeTab, attempt, attemptId, dbRole, message]);
 
   useEffect(() => {
     return () => {
@@ -175,6 +195,7 @@ export default function WorkspacePage() {
   const status = attempt.status;
   const operable = OPERABLE.includes(status);
   const canEnd = status === 'queued' || operable;
+  const roleOptions = (attempt.containers.length > 0 ? attempt.containers.map((c) => c.role) : ['primary']).map((r) => ({ label: `角色：${r}`, value: r }));
 
   const manualCheck = async () => {
     try {
@@ -227,7 +248,7 @@ export default function WorkspacePage() {
     if (!sql.trim()) return;
     setSqlRunning(true);
     try {
-      setSqlResult(await api<SqlExecResponse>(`/api/v1/attempts/${attemptId}/sql`, { method: 'POST', body: JSON.stringify({ role: 'primary', sql }) }));
+      setSqlResult(await api<SqlExecResponse>(`/api/v1/attempts/${attemptId}/sql`, { method: 'POST', body: JSON.stringify({ role: dbRole, sql }) }));
       refresh();
     } catch (e) {
       message.error(e instanceof Error ? e.message : '执行失败');
@@ -288,7 +309,7 @@ export default function WorkspacePage() {
 
   const importFromSandbox = async () => {
     try {
-      const resp = await postJson<{ version: number; model: Record<string, unknown> }>(`/api/v1/attempts/${attemptId}/er-model/import`, { role: 'primary' });
+      const resp = await postJson<{ version: number; model: Record<string, unknown> }>(`/api/v1/attempts/${attemptId}/er-model/import`, { role: dbRole });
       setErVersion(resp.version);
       setErModel(JSON.stringify(resp.model, null, 2));
       message.success(`已从沙箱反向导入（版本 ${resp.version}）`);
@@ -412,7 +433,14 @@ export default function WorkspacePage() {
                     onChange={(e) => setSql(e.target.value)}
                     style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
                   />
-                  <Space>
+                  <Space wrap>
+                    <Select
+                      size="small"
+                      style={{ width: 140 }}
+                      value={dbRole}
+                      onChange={(v) => setDbRole(v)}
+                      options={roleOptions}
+                    />
                     <Button type="primary" loading={sqlRunning} disabled={!operable} onClick={runSql}>
                       执行
                     </Button>
@@ -463,8 +491,9 @@ export default function WorkspacePage() {
               label: '终端',
               children: (
                 <Space direction="vertical" style={{ width: '100%' }}>
-                  <Space>
+                  <Space wrap>
                     <Tag color={termConnected ? 'success' : 'default'}>{termConnected ? '已连接' : operable ? '未连接' : '不可用'}</Tag>
+                    <Select size="small" style={{ width: 140 }} value={dbRole} onChange={(v) => setDbRole(v)} options={roleOptions} />
                     <Typography.Text type="secondary">输入命令后回车，输出显示在下方（简易终端）</Typography.Text>
                   </Space>
                   <pre className="terminal" style={{ maxHeight: 320, overflow: 'auto', margin: 0 }}>{termOutput || '（暂无输出）'}</pre>

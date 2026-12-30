@@ -30,7 +30,8 @@ def main() -> int:
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
+        # 默认部署使用自签证书（公测/内网），忽略 TLS 校验以便走查 HTTPS 入口
+        page = browser.new_page(ignore_https_errors=True)
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(BASE + "/login", wait_until="networkidle")
