@@ -107,9 +107,20 @@ public sealed class Reaper(
             string? ip;
             try
             {
-                // 容器不存在时 Inspect 会抛异常 → 走失败清理路径；被故障注入主动停止的容器仍可保留会话
+                // 容器不存在时 Inspect 会抛异常 → 走失败清理路径；被故障注入/用户主动停止的容器仍可保留会话
                 ip = await docker.GetContainerIpAsync(row.ContainerId, row.NetworkName, ct);
                 if (string.IsNullOrWhiteSpace(ip) || ip == "invalid IP") ip = "";
+                // 宿主机整机重启后沙箱容器由 Docker 按 unless-stopped 自动拉起，给网络端点留出就绪时间
+                if (ip.Length == 0 && row.State != "stopped")
+                {
+                    var deadline = DateTimeOffset.UtcNow.AddSeconds(20);
+                    while (ip.Length == 0 && DateTimeOffset.UtcNow < deadline)
+                    {
+                        await Task.Delay(500, ct);
+                        var probed = await docker.GetContainerIpAsync(row.ContainerId, row.NetworkName, ct);
+                        if (!string.IsNullOrWhiteSpace(probed) && probed != "invalid IP") ip = probed;
+                    }
+                }
             }
             catch (Exception ex)
             {

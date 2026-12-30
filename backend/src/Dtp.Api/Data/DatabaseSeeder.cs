@@ -67,6 +67,7 @@ public static class DatabaseSeeder
         // 3) 内置作者（不可登录）与可选管理员引导
         var author = await EnsureBuiltinAuthorAsync(db, hasher, now);
         await EnsureBootstrapAdminAsync(db, config, hasher, logger, now);
+        await EnsureQuickLoginDemoUserAsync(db, config, hasher, logger, now);
 
         // 4) 22 个占位实验（version 1.0.0，state=published）
         var scenarioBySlug = await db.Scenarios.ToDictionaryAsync(s => s.Slug, s => s.Id);
@@ -203,6 +204,40 @@ public static class DatabaseSeeder
         db.Users.Add(admin);
         await db.SaveChangesAsync();
         logger.LogInformation("已按 BootstrapAdmin 配置创建管理员账号 {Username}", admin.Username);
+    }
+
+    /// <summary>公测快捷登录：开启时确保演示普通用户存在（默认 demo / Demo12345，可在 .env 配置）。</summary>
+    private static async Task EnsureQuickLoginDemoUserAsync(
+        DtpDbContext db, IConfiguration config, IPasswordHasher<User> hasher, ILogger logger, DateTimeOffset now)
+    {
+        if (!bool.TryParse(config["QuickLogin:Enabled"], out var enabled) || !enabled)
+        {
+            return;
+        }
+        var username = (config["QuickLogin:DemoUsername"] ?? "demo").Trim();
+        var password = config["QuickLogin:DemoPassword"] ?? "Demo12345";
+        if (!AuthRules.IsValidUsername(username) || !AuthRules.IsValidPassword(password))
+        {
+            logger.LogWarning("QuickLogin 演示账号配置不合法，已跳过创建");
+            return;
+        }
+        if (await db.Users.AnyAsync(u => u.Username.ToLower() == username.ToLower()))
+        {
+            return; // 已存在则不覆盖密码
+        }
+        var demo = new User
+        {
+            Username = username,
+            DisplayName = "演示用户",
+            IsAdmin = false,
+            Interests = [],
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        demo.PasswordHash = hasher.HashPassword(demo, password);
+        db.Users.Add(demo);
+        await db.SaveChangesAsync();
+        logger.LogInformation("已创建快捷登录演示账号 {Username}", demo.Username);
     }
 
     private static string BuildSeedManifest(SeedData.TaskSeed seed)

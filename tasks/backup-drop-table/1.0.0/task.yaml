@@ -2,7 +2,7 @@ schemaVersion: 1
 id: backup-drop-table
 version: 1.0.0
 title: "误删表后的恢复"
-summary: "orders 表被 DROP，请从备份或 binlog 恢复表结构与全部数据。"
+summary: "orders 表被 DROP，请从备份或 binlog 恢复表结构与全部数据。（故障前逻辑备份在 /workspace/backup/database.sql）"
 tags: [MySQL]
 difficulty: 2
 estimatedMinutes: 30
@@ -22,6 +22,11 @@ seedData:
     timeoutSeconds: 120
 limits:
   timeoutSeconds: 3600
+# 故障注入前把 training 库逻辑备份到 /workspace/backup/database.sql，供恢复使用
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+
 injections:
   - faultId: BIZ-DROP-TABLE
     at: prep

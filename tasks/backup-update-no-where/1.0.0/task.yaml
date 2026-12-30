@@ -2,7 +2,7 @@ schemaVersion: 1
 id: backup-update-no-where
 version: 1.0.0
 title: "无 WHERE 的 UPDATE 全表改错"
-summary: "一条没有条件的 UPDATE 把所有订单状态都改成了 cancelled，请从备份/binlog 找回原状态值。"
+summary: "一条没有条件的 UPDATE 把所有订单状态都改成了 cancelled，请从备份/binlog 找回原状态值。（故障前逻辑备份在 /workspace/backup/database.sql）"
 tags: [MySQL]
 difficulty: 2
 estimatedMinutes: 30
@@ -22,6 +22,11 @@ seedData:
     timeoutSeconds: 120
 limits:
   timeoutSeconds: 3600
+# 故障注入前把 training 库逻辑备份到 /workspace/backup/database.sql，供恢复使用
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+
 injections:
   - faultId: BIZ-UPDATE-NO-WHERE
     at: prep

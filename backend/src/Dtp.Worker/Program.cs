@@ -158,7 +158,7 @@ app.MapGet("/healthz", async (DockerSandboxClient docker) =>
 });
 
 app.MapPost("/internal/attempts/{id:long}/containers/{role}/{action}", async (
-    long id, string role, string action, HttpContext ctx, InternalKeys keys, SandboxRegistry registry, DockerSandboxClient docker, ILogger<Program> logger) =>
+    long id, string role, string action, HttpContext ctx, InternalKeys keys, SandboxRegistry registry, DockerSandboxClient docker, WorkerStore store, ILogger<Program> logger) =>
 {
     var body = await ReadBodyAsync(ctx);
     var timestamp = ctx.Request.Headers[InternalHmac.TimestampHeader].ToString();
@@ -196,6 +196,7 @@ app.MapPost("/internal/attempts/{id:long}/containers/{role}/{action}", async (
         return Results.Json(new { errorCode = "invalid_action", message = "action 只能是 start 或 stop" }, statusCode: 400);
     }
     var running = await docker.IsRunningAsync(session.ContainerId, ctx.RequestAborted);
+    await store.SetContainerStateAsync(id, role, running ? "ready" : "stopped", removed: false, ctx.RequestAborted);
     logger.LogInformation("attempt {AttemptId} container {Role} {Action} -> running={Running}", id, role, act, running);
     return Results.Json(new { role, action = act, running });
 }).AllowAnonymous();

@@ -11,6 +11,7 @@ import CompletionRing from '../components/CompletionRing';
 import SqlEditor from '../components/SqlEditor';
 import TerminalPane from '../components/TerminalPane';
 import ErCanvas from '../components/ErCanvas';
+import TopologyDiagram from '../components/TopologyDiagram';
 
 const ACTIVE = ['queued', 'provisioning', 'ready', 'active'];
 const OPERABLE = ['ready', 'active'];
@@ -247,7 +248,7 @@ export default function WorkspacePage() {
         try {
           await postJson(`/api/v1/attempts/${attemptId}/end`, {});
           message.success('已结束实验');
-          refresh();
+          navigate(`/workspace/${attemptId}/record`);
         } catch (e) {
           message.error(e instanceof Error ? e.message : '结束失败');
         }
@@ -577,7 +578,9 @@ export default function WorkspacePage() {
               key: 'topology',
               label: '拓扑视图',
               children: (
-                <Descriptions size="small" column={1} bordered>
+                <Space direction="vertical" style={{ width: '100%' }} size={10}>
+                  <TopologyDiagram attemptId={attemptId} />
+                  <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label="拓扑类型">{attempt.task?.topology}</Descriptions.Item>
                   <Descriptions.Item label="数据库引擎">{attempt.task?.dbEngine}</Descriptions.Item>
                   <Descriptions.Item label="容器角色">
@@ -617,6 +620,7 @@ export default function WorkspacePage() {
                     )}
                   </Descriptions.Item>
                 </Descriptions>
+                </Space>
               ),
             },
           ]}
@@ -627,7 +631,7 @@ export default function WorkspacePage() {
         <Card size="small">
           <Space>
             <Tag color="success">实验已完成 100%</Tag>
-            <Button onClick={() => navigate('/records')}>查看完成记录</Button>
+            <Button onClick={() => navigate(`/workspace/${attemptId}/record`)}>查看完成记录</Button>
           </Space>
         </Card>
       )}

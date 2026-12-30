@@ -1,0 +1,170 @@
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Alert, App, Button, Card, Descriptions, List, Space, Spin, Tag, Typography } from 'antd';
+import { api, postJson, statusText, type AttemptInfo, type ProgressInfo } from '../api';
+import CompletionRing from '../components/CompletionRing';
+
+const TERMINAL = new Set(['completed', 'failed', 'expired', 'cancelled']);
+const END_REASON_TEXT: Record<string, string> = {
+  completed_100: '完成度达到 100% 自动完成',
+  user_end: '用户结束实验',
+  expired: '超过 10 分钟时限',
+  host_reboot: '宿主机重启',
+  worker_restarted: 'Worker 重启且无法恢复',
+  failed: '环境准备失败',
+  cancelled: '已取消',
+};
+
+function formatDuration(start: string | null, end: string | null): string {
+  if (!start || !end) return '—';
+  const seconds = Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 1000));
+  if (seconds < 60) return `${seconds} 秒`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes} 分 ${seconds % 60} 秒` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`;
+}
+
+export default function RecordPage() {
+  const { attemptId } = useParams<{ attemptId: string }>();
+  const id = Number(attemptId);
+  const { message } = App.useApp();
+  const navigate = useNavigate();
+  const [attempt, setAttempt] = useState<AttemptInfo | null>(null);
+  const [progress, setProgress] = useState<ProgressInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [restarting, setRestarting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [a, p] = await Promise.all([
+          api<AttemptInfo>(`/api/v1/attempts/${id}`),
+          api<ProgressInfo>(`/api/v1/attempts/${id}/progress`),
+        ]);
+        if (cancelled) return;
+        setAttempt(a);
+        setProgress(p);
+      } catch (e) {
+        if (!cancelled) message.error(e instanceof Error ? e.message : '完成记录加载失败');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, message]);
+
+  const restart = async () => {
+    if (!attempt?.task) return;
+    setRestarting(true);
+    try {
+      const resp = await postJson<{ attemptId: number }>('/api/v1/attempts', { taskSlug: attempt.task.slug });
+      navigate(`/attempts/${resp.attemptId}`);
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '重新开始失败');
+      setRestarting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div style={{ display: 'grid', placeItems: 'center', minHeight: 240 }}>
+        <Spin />
+      </div>
+    );
+  }
+  if (!attempt) {
+    return <Alert type="warning" showIcon message="完成记录不存在或无权访问" />;
+  }
+
+  const completion = Number(progress?.completion ?? attempt.completion);
+  const terminal = TERMINAL.has(attempt.status);
+  const checkpoints = progress?.checkpoints ?? [];
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <Card
+        size="small"
+        title={
+          <Space wrap>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              {attempt.task?.title ?? `尝试 #${attempt.id}`}
+            </Typography.Title>
+            <Tag>{attempt.task?.scenario?.name ?? '—'}</Tag>
+            <Tag color={attempt.status === 'completed' ? 'success' : 'default'}>{statusText[attempt.status] ?? attempt.status}</Tag>
+          </Space>
+        }
+        extra={
+          <Space>
+            <Button onClick={() => navigate('/records')}>我的记录</Button>
+            {!terminal && <Button onClick={() => navigate(`/attempts/${attempt.id}`)}>继续实验</Button>}
+            <Button type="primary" loading={restarting} disabled={!attempt.task} onClick={() => void restart()}>
+              重来
+            </Button>
+          </Space>
+        }
+      >
+        <Space size={32} wrap align="start">
+          <CompletionRing percent={completion} size={110} completed={attempt.status === 'completed'} />
+          <Descriptions size="small" column={2}>
+            <Descriptions.Item label="数据库引擎">{attempt.task?.dbEngine}</Descriptions.Item>
+            <Descriptions.Item label="拓扑">{attempt.task?.topology}</Descriptions.Item>
+            <Descriptions.Item label="开始时间">
+              {attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="结束时间">
+              {attempt.finishedAt ? new Date(attempt.finishedAt).toLocaleString() : '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="用时">{formatDuration(attempt.startedAt, attempt.finishedAt)}</Descriptions.Item>
+            <Descriptions.Item label="结束原因">
+              {attempt.endReason ? END_REASON_TEXT[attempt.endReason] ?? attempt.endReason : '—'}
+            </Descriptions.Item>
+          </Descriptions>
+        </Space>
+        {!terminal && (
+          <Alert
+            style={{ marginTop: 12 }}
+            type="info"
+            showIcon
+            message="该尝试尚未结束，完成记录会在结束后冻结"
+          />
+        )}
+      </Card>
+
+      <Card size="small" title={`检查点明细（${checkpoints.length} 项）`}>
+        <List
+          dataSource={checkpoints}
+          locale={{ emptyText: '暂无检查点数据' }}
+          renderItem={(cp) => (
+            <List.Item>
+              <List.Item.Meta
+                title={
+                  <Space wrap>
+                    <Tag color={cp.status === 'met' ? 'success' : cp.status === 'error' ? 'warning' : 'default'}>
+                      {cp.status === 'met' ? '已达成' : cp.status === 'error' ? '判定异常' : '未达成'}
+                    </Tag>
+                    <Typography.Text strong>{cp.title}</Typography.Text>
+                    {cp.hintUsed && <Tag color="orange">已用提示（系数 {progress?.hintPenalty ?? 0.5}）</Tag>}
+                  </Space>
+                }
+                description={`权重 ${cp.weight} · 贡献 ${Number(cp.contribution).toFixed(1)} 分`}
+              />
+            </List.Item>
+          )}
+        />
+      </Card>
+
+      {attempt.status === 'completed' && (
+        <Card size="small">
+          <Space>
+            <Tag color="success">实验已完成 100%</Tag>
+            <Button type="primary" loading={restarting} onClick={() => void restart()}>
+              再来一次
+            </Button>
+          </Space>
+        </Card>
+      )}
+    </Space>
+  );
+}

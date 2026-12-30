@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { App, Button, Card, Form, Input, Segmented, Typography } from 'antd';
+import { App, Button, Card, Divider, Form, Input, Segmented, Space, Tag, Typography } from 'antd';
 import { api, auth, type TokenResponse } from '../api';
 import { useAuth } from '../App';
 
 type Mode = 'login' | 'register';
+type QuickAccount = { username: string; displayName: string; role: 'admin' | 'user'; description: string };
 
 export default function LoginPage() {
   const { message } = App.useApp();
@@ -12,7 +13,41 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<Mode>('login');
   const [submitting, setSubmitting] = useState(false);
+  const [quickAccounts, setQuickAccounts] = useState<QuickAccount[]>([]);
   const [form] = Form.useForm();
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const accounts = await api<QuickAccount[]>('/api/v1/auth/quick-login/accounts');
+        if (!cancelled) setQuickAccounts(Array.isArray(accounts) ? accounts : []);
+      } catch {
+        if (!cancelled) setQuickAccounts([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const quickLogin = async (username: string) => {
+    setSubmitting(true);
+    try {
+      const resp = await api<TokenResponse>('/api/v1/auth/quick-login', {
+        method: 'POST',
+        body: JSON.stringify({ username }),
+      });
+      auth.save(resp);
+      setUser(resp.user);
+      message.success(`已使用 ${resp.user.displayName}（${resp.user.username}）登录`);
+      navigate('/');
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '快捷登录失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const submit = async (values: { username: string; password: string; displayName?: string }) => {
     setSubmitting(true);
@@ -83,6 +118,40 @@ export default function LoginPage() {
             {mode === 'login' ? '登录' : '注册并登录'}
           </Button>
         </Form>
+        {quickAccounts.length > 0 && (
+          <>
+            <Divider plain style={{ margin: '18px 0 12px' }}>
+              <Typography.Text type="secondary">快捷登录（内网公测）</Typography.Text>
+            </Divider>
+            <Space direction="vertical" style={{ width: '100%' }} size={8}>
+              {quickAccounts.map((acc) => (
+                <Button
+                  key={acc.username}
+                  block
+                  disabled={submitting}
+                  onClick={() => void quickLogin(acc.username)}
+                  style={{ height: 'auto', padding: '8px 12px', textAlign: 'left' }}
+                >
+                  <Space direction="vertical" size={0} style={{ width: '100%', textAlign: 'left' }}>
+                    <Space size={8}>
+                      <Tag color={acc.role === 'admin' ? 'gold' : 'blue'} style={{ marginRight: 0 }}>
+                        {acc.role === 'admin' ? '管理员' : '普通用户'}
+                      </Tag>
+                      <Typography.Text strong>{acc.displayName}</Typography.Text>
+                      <Typography.Text type="secondary">@{acc.username}</Typography.Text>
+                    </Space>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {acc.description} · 点击直接登录
+                    </Typography.Text>
+                  </Space>
+                </Button>
+              ))}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                快捷登录由 DTP_QUICK_LOGIN 开关控制（.env 中 QUICK_LOGIN_ENABLED），正式环境请关闭。
+              </Typography.Text>
+            </Space>
+          </>
+        )}
       </Card>
     </div>
   );

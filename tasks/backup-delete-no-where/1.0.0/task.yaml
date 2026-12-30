@@ -2,7 +2,7 @@ schemaVersion: 1
 id: backup-delete-no-where
 version: 1.0.0
 title: "误执行无 WHERE 的 DELETE 后恢复"
-summary: "orders 表被一条没有 WHERE 的 DELETE 清空，请利用 binlog/备份把数据恢复到故障前状态。"
+summary: "orders 表被一条没有 WHERE 的 DELETE 清空，请利用 binlog/备份把数据恢复到故障前状态。（故障前逻辑备份在 /workspace/backup/database.sql）"
 tags: [MySQL]
 difficulty: 2
 estimatedMinutes: 30
@@ -22,6 +22,11 @@ seedData:
     timeoutSeconds: 120
 limits:
   timeoutSeconds: 3600
+# 故障注入前把 training 库逻辑备份到 /workspace/backup/database.sql，供恢复使用
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+
 injections:
   - faultId: BIZ-DELETE-NO-WHERE
     at: prep

@@ -183,7 +183,8 @@ public sealed class DockerSandboxClient : IDisposable
                 StorageOpt = spec.DiskLimitMiB > 0
                     ? new Dictionary<string, string> { ["size"] = $"{spec.DiskLimitMiB}m" }
                     : null,
-                RestartPolicy = new RestartPolicy { Name = RestartPolicyKind.No },
+                // 公测 P1：宿主机整机重启后沙箱容器自动拉起（被主动 stop 的容器不会被 unless-stopped 拉起），Worker 启动后重建会话
+                RestartPolicy = new RestartPolicy { Name = RestartPolicyKind.UnlessStopped },
                 NetworkMode = spec.NetworkName,
                 // 不申请特权能力（02 §10）
                 Privileged = false,

@@ -13,6 +13,7 @@ public static class AuthEndpoints
     public sealed record RefreshRequest(string? RefreshToken);
     public sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
     public sealed record UpdateInterestsRequest(string[]? Interests);
+    public sealed record QuickLoginRequest(string? Username);
 
     public sealed record UserDto(long Id, string Username, string DisplayName, bool IsAdmin, string[] Interests);
     public sealed record TokenResponse(
@@ -27,6 +28,8 @@ public static class AuthEndpoints
 
         group.MapPost("/register", Register).AllowAnonymous();
         group.MapPost("/login", Login).AllowAnonymous();
+        group.MapGet("/quick-login/accounts", QuickLoginAccounts).AllowAnonymous();
+        group.MapPost("/quick-login", QuickLogin).AllowAnonymous();
         group.MapPost("/refresh", Refresh).AllowAnonymous();
         group.MapPost("/logout", Logout);
         group.MapPost("/change-password", ChangePassword);
@@ -132,6 +135,70 @@ public static class AuthEndpoints
         }
         await db.SaveChangesAsync();
 
+        return Results.Json(BuildTokenResponse(tokens, user, refreshToken, now));
+    }
+
+    private static bool QuickLoginEnabled(IConfiguration config) =>
+        bool.TryParse(config["QuickLogin:Enabled"], out var enabled) && enabled;
+
+    private static string QuickLoginAdminUsername(IConfiguration config) =>
+        (config["QuickLogin:AdminUsername"] ?? config["BootstrapAdmin:Username"] ?? "admin").Trim();
+
+    private static string QuickLoginDemoUsername(IConfiguration config) =>
+        (config["QuickLogin:DemoUsername"] ?? "demo").Trim();
+
+    /// <summary>快捷登录账号列表（仅当 QuickLogin:Enabled=true 时返回，不泄露口令）。</summary>
+    private static async Task<IResult> QuickLoginAccounts(IConfiguration config, DtpDbContext db)
+    {
+        if (!QuickLoginEnabled(config)) return Results.Json(Array.Empty<object>());
+        var names = new[] { QuickLoginAdminUsername(config), QuickLoginDemoUsername(config) };
+        var users = await db.Users.AsNoTracking()
+            .Where(u => names.Contains(u.Username) && u.DisabledAt == null)
+            .ToListAsync();
+        var list = new List<object>();
+        foreach (var name in names)
+        {
+            var user = users.FirstOrDefault(u => u.Username.Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (user is null) continue;
+            list.Add(new
+            {
+                username = user.Username,
+                displayName = user.DisplayName,
+                role = user.IsAdmin ? "admin" : "user",
+                description = user.IsAdmin ? "管理员（可进入管理端）" : "普通用户（体验用户视角）",
+            });
+        }
+        return Results.Json(list);
+    }
+
+    /// <summary>一键登录指定快捷账号（仅允许配置的 admin/demo 两个账号，且受 QuickLogin:Enabled 开关控制）。</summary>
+    private static async Task<IResult> QuickLogin(QuickLoginRequest req, IConfiguration config, DtpDbContext db, TokenService tokens)
+    {
+        if (!QuickLoginEnabled(config))
+        {
+            return ApiResults.NotFound("quick_login_disabled", "快捷登录未开启");
+        }
+        var requested = req.Username?.Trim() ?? "";
+        var allowed = new[] { QuickLoginAdminUsername(config), QuickLoginDemoUsername(config) };
+        if (!allowed.Any(a => string.Equals(a, requested, StringComparison.OrdinalIgnoreCase)))
+        {
+            return ApiResults.Forbidden("quick_login_not_allowed", "该账号不允许快捷登录");
+        }
+        var lower = requested.ToLower();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Username.ToLower() == lower);
+        if (user is null)
+        {
+            return ApiResults.NotFound("quick_login_user_missing", "快捷登录账号不存在");
+        }
+        if (user.DisabledAt is not null)
+        {
+            return ApiResults.Forbidden("user_disabled", "账号已被管理员禁用");
+        }
+        var now = DateTimeOffset.UtcNow;
+        var refreshToken = TokenService.GenerateRefreshToken();
+        user.RefreshTokenHash = TokenService.HashRefreshToken(refreshToken);
+        user.UpdatedAt = now;
+        await db.SaveChangesAsync();
         return Results.Json(BuildTokenResponse(tokens, user, refreshToken, now));
     }
 

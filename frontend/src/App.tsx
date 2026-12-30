@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { Avatar, Button, Layout, Menu, Result, Space, Tag, Typography } from 'antd';
 import { LogoutOutlined, RocketOutlined } from '@ant-design/icons';
@@ -8,6 +8,7 @@ import HomePage from './pages/Home';
 import LabDetailPage from './pages/LabDetail';
 import WorkspacePage from './pages/Workspace';
 import RecordsPage from './pages/Records';
+import RecordPage from './pages/RecordPage';
 import PublishPage from './pages/Publish';
 import { AdminLabsPage, AdminSettingsPage, AdminStatusPage, AdminUsersPage } from './pages/Admin';
 
@@ -90,13 +91,18 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const [user, setUser] = useState<UserDto | null>(auth.user);
-
-  useEffect(() => {
-    if (auth.accessToken && !auth.user) setUser(null);
+  const [user, setUserState] = useState<UserDto | null>(auth.user);
+  // 用户信息更新（如兴趣偏好）同步写回 localStorage，刷新后仍保留
+  const setUser = useCallback((u: UserDto | null) => {
+    if (u) auth.updateUser(u);
+    setUserState(u);
   }, []);
 
-  const value = useMemo(() => ({ user, setUser }), [user]);
+  useEffect(() => {
+    if (auth.accessToken && !auth.user) setUserState(null);
+  }, []);
+
+  const value = useMemo(() => ({ user, setUser }), [user, setUser]);
 
   return (
     <AuthContext.Provider value={value}>
@@ -107,6 +113,7 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/tasks/:slug" element={<LabDetailPage />} />
             <Route path="/attempts/:id" element={<WorkspacePage />} />
+            <Route path="/workspace/:attemptId/record" element={<RecordPage />} />
             <Route path="/records" element={<RecordsPage />} />
             <Route path="/publish" element={<PublishPage />} />
             <Route path="/admin/users" element={<AdminOnly><AdminUsersPage /></AdminOnly>} />

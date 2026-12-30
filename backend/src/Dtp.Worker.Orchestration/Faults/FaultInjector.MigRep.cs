@@ -106,6 +106,49 @@ public sealed partial class FaultInjector
                 {
                     await db.ExecuteAsync(session,
                         $"STOP REPLICA SQL_THREAD; CHANGE REPLICATION SOURCE TO SOURCE_DELAY = {lag}; START REPLICA SQL_THREAD;", t, ct);
+                    // 仅设置 SOURCE_DELAY 且主库无后续写入时，从库会立刻显示延迟 0、实验自动通过；
+                    // 因此在主库启动后台持续写入（probe 表），让复制延迟稳定保持在设定值附近。
+                    if (registry.TryGetRole(info.AttemptId, "master", out var master) && master.Engine == "mysql")
+                    {
+                        var body = "MYSQL_PWD=\"$1\" mysql -uroot \"$2\" -e \"CREATE TABLE IF NOT EXISTS dtp_lag_probe (id INT AUTO_INCREMENT PRIMARY KEY, note VARCHAR(64), created_at DATETIME)\" >/dev/null 2>&1 || true\n"
+                            + "while true; do\n"
+                            + "  MYSQL_PWD=\"$1\" mysql -uroot \"$2\" -e \"INSERT INTO dtp_lag_probe (note, created_at) VALUES ('lag-probe', NOW())\" >/dev/null 2>&1 || true\n"
+                            + "  sleep 1\n"
+                            + "done\n";
+                        await RunBackgroundAsync(info, master, faultId, body,
+                            [master.RootPassword, master.Database], Math.Min(timeout, 10), ct);
+                        // SOURCE_DELAY 的延迟是逐步爬到设定值的（从 0 开始）；等待观察到接近设定值的延迟后再上报 Ready，
+                        // 否则刚就绪时延迟可能低于阈值，实验会被立即判定通过。
+                        var waitDeadline = DateTimeOffset.UtcNow.AddSeconds(Math.Max(20, lag + 10));
+                        var observedLag = false;
+                        while (DateTimeOffset.UtcNow < waitDeadline)
+                        {
+                            try
+                            {
+                                var st = await db.QueryReadOnlyAsync(session, "SHOW REPLICA STATUS", TimeSpan.FromSeconds(5), ct);
+                                if (st.Rows.Count > 0)
+                                {
+                                    var idx = st.Columns.FindIndex(c =>
+                                        string.Equals(c, "Seconds_Behind_Source", StringComparison.OrdinalIgnoreCase)
+                                        || string.Equals(c, "Seconds_Behind_Master", StringComparison.OrdinalIgnoreCase));
+                                    if (idx >= 0 && long.TryParse(st.Rows[0][idx]?.ToString(), out var currentLag) && currentLag >= lag - 1)
+                                    {
+                                        observedLag = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            catch (SandboxDbException)
+                            {
+                                // 从库重启/复制线程切换瞬间可能查询失败，继续等待
+                            }
+                            await Task.Delay(1000, ct);
+                        }
+                        if (!observedLag)
+                        {
+                            throw new InvalidOperationException("REP-LAG-INDUCED 注入后未在预期时间内观察到复制延迟");
+                        }
+                    }
                 }
                 else
                 {

@@ -2,7 +2,7 @@ schemaVersion: 1
 id: backup-wrong-condition
 version: 1.0.0
 title: "条件写错的 DELETE 局部恢复"
-summary: "本意只删 pending 订单，实际把 paid 订单全部删除了。请精确恢复被误删的数据，不能影响现存行。"
+summary: "本意只删 pending 订单，实际把 paid 订单全部删除了。请精确恢复被误删的数据，不能影响现存行。（故障前逻辑备份在 /workspace/backup/database.sql）"
 tags: [MySQL]
 difficulty: 3
 estimatedMinutes: 30
@@ -22,6 +22,11 @@ seedData:
     timeoutSeconds: 120
 limits:
   timeoutSeconds: 3600
+# 故障注入前把 training 库逻辑备份到 /workspace/backup/database.sql，供恢复使用
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+
 injections:
   - faultId: BIZ-DELETE-WRONG-CONDITION
     at: prep

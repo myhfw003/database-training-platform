@@ -44,7 +44,8 @@ print(f"{st}|{comp}|{len(cps)}")'
 strategy_for() {
   local slug="$1"
   case "$slug" in
-    backup-*|ops-disk-full) echo "manual" ;;
+    backup-*) echo "terminal:backup-restore" ;;
+    ops-disk-full) echo "terminal:disk-full" ;;
     rep-diverged-data|rep-skipped-tx) echo "rebuild" ;;
     rep-master-crash) echo "start:master" ;;
     ops-service-stopped) echo "start:primary" ;;
@@ -73,6 +74,51 @@ PY
     start:*)
       local role="${strategy#start:}"
       api_post "/api/v1/attempts/$aid/containers/$role/start" '{}' >/dev/null || true
+      ;;
+    terminal:*)
+      # 通过终端 WebSocket 以容器内 shell 执行恢复命令（备份恢复 / 清理占满磁盘文件）
+      local kind="${strategy#terminal:}"
+      local role="primary"
+      local term_cmd
+      case "$kind" in
+        backup-restore)
+          term_cmd='mysql -uroot -p"$MYSQL_ROOT_PASSWORD" training < /workspace/backup/database.sql && echo __DTP_TERM_OK__ || echo __DTP_TERM_FAIL__'
+          ;;
+        disk-full)
+          term_cmd='rm -f /var/lib/mysql-data/.dtp-diskfill.bin && echo __DTP_TERM_OK__ || echo __DTP_TERM_FAIL__'
+          ;;
+        *)
+          echo "[calibrate] 未知终端策略：$kind" >&2; return 1 ;;
+      esac
+      local ticket_json ticket role_out ws_base
+      ticket_json="$(api_post "/api/v1/attempts/$aid/terminal-ticket" "{\"role\":\"$role\"}")"
+      ticket="$(printf '%s' "$ticket_json" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("ticket",""))')"
+      role_out="$(printf '%s' "$ticket_json" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("role","primary"))')"
+      if [[ -z "$ticket" ]]; then echo "[calibrate] 终端 ticket 获取失败" >&2; return 1; fi
+      ws_base="${API_BASE/https:/wss:}"
+      ws_base="${ws_base/http:/ws:}"
+      DTP_WS_BASE="$ws_base" DTP_TICKET="$ticket" DTP_ROLE="$role_out" DTP_TERM_CMD="$term_cmd" \
+        NODE_TLS_REJECT_UNAUTHORIZED=0 node - <<'JS' >/dev/null 2>&1 || true
+const url = `${process.env.DTP_WS_BASE}/terminal/ws?ticket=${encodeURIComponent(process.env.DTP_TICKET)}&role=${encodeURIComponent(process.env.DTP_ROLE)}`;
+const ws = new WebSocket(url);
+let out = '';
+let done = false;
+const finish = () => { if (done) return; done = true; try { ws.close(); } catch {} };
+const timer = setTimeout(finish, 45000);
+ws.onmessage = (ev) => {
+  out += String(ev.data);
+  if (out.includes('__DTP_TERM_OK__') || out.includes('__DTP_TERM_FAIL__')) {
+    clearTimeout(timer);
+    finish();
+  }
+};
+ws.onopen = () => {
+  ws.send(process.env.DTP_TERM_CMD + '\n');
+  setTimeout(finish, 30000);
+};
+ws.onerror = () => { clearTimeout(timer); finish(); };
+ws.onclose = () => { clearTimeout(timer); };
+JS
       ;;
     wait) ;;
     manual) ;;

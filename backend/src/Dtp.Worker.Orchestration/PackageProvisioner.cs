@@ -53,8 +53,51 @@ public sealed class PackageProvisioner(
         {
             throw new InvalidOperationException($"任务包文件缺失：{info.PackageObjectKey}");
         }
+        // 公测 P1：故障注入前按任务包声明生成逻辑备份（备份恢复类实验需要）
+        await RunPreFaultBackupAsync(info, manifest, ct);
         // 05 §1.2：注入在 Ready 之前、seed 之后执行；失败抛异常由编排层置 Failed
         await faultInjector.InjectAsync(info, manifest, parameters, packageRoot, ct);
+    }
+
+    /// <summary>
+    /// 任务包可选字段 preFaultBackup：{ role, file }，在 seed 之后、故障注入之前把 database 逻辑备份到 /workspace。
+    /// 目前支持 mysql（mysqldump）与 postgresql（pg_dump），供备份恢复类实验通过终端恢复。
+    /// </summary>
+    private async Task RunPreFaultBackupAsync(AttemptProvisionInfo info, JsonElement manifest, CancellationToken ct)
+    {
+        if (manifest.ValueKind != JsonValueKind.Object
+            || !manifest.TryGetProperty("preFaultBackup", out var backup)
+            || backup.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+        var role = backup.TryGetProperty("role", out var roleEl) && roleEl.ValueKind == JsonValueKind.String
+            ? roleEl.GetString() ?? "primary"
+            : "primary";
+        var file = backup.TryGetProperty("file", out var fileEl) && fileEl.ValueKind == JsonValueKind.String
+            ? fileEl.GetString() ?? "/workspace/backup/database.sql"
+            : "/workspace/backup/database.sql";
+        if (!registry.TryGetRole(info.AttemptId, role, out var session))
+        {
+            throw new InvalidOperationException($"preFaultBackup 引用未知角色：{role}");
+        }
+        var dir = file.Contains('/') ? file[..file.LastIndexOf('/')] : "/workspace/backup";
+        var dump = session.Engine == "mysql"
+            ? $"MYSQL_PWD='{session.RootPassword}' mysqldump -u root --no-tablespaces --skip-comments --skip-triggers '{session.Database}' > '{file}'"
+            : $"PGPASSWORD='{session.RootPassword}' pg_dump -h 127.0.0.1 -U postgres -d '{session.Database}' -f '{file}'";
+        var command = $"mkdir -p '{dir}' && {dump} && stat -c%s '{file}'";
+        var result = await docker.ExecShellAsync(session.ContainerId, ["sh", "-c", command], TimeSpan.FromSeconds(120), ct);
+        if (result.TimedOut || result.ExitCode != 0)
+        {
+            var tail = result.Output.Length > 500 ? result.Output[^500..] : result.Output;
+            throw new InvalidOperationException($"preFaultBackup 失败（exit={result.ExitCode}）：{tail}");
+        }
+        if (!long.TryParse(result.Output.Trim(), out var bytes) || bytes <= 0)
+        {
+            throw new InvalidOperationException($"preFaultBackup 生成的文件为空：{file}");
+        }
+        logger.LogInformation("attempt {AttemptId} pre-fault backup written to {File} ({Bytes} bytes)",
+            info.AttemptId, file, bytes);
     }
 
     private async Task<string?> ExtractPackageAsync(AttemptProvisionInfo info, CancellationToken ct)

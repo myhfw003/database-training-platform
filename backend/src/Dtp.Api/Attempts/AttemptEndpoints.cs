@@ -162,7 +162,7 @@ public static class AttemptEndpoints
             orderby a.CreatedAt descending, a.Id descending
             select new
             {
-                a.Id, a.Status, a.Completion, a.CreatedAt, a.DeadlineAt, a.FinishedAt, a.EndReason,
+                a.Id, a.Status, a.Completion, a.CreatedAt, a.StartedAt, a.DeadlineAt, a.FinishedAt, a.EndReason,
                 TaskSlug = t.Slug, Title = v.Title, ScenarioSlug = s.Slug, ScenarioName = s.Name,
             }
         ).Take(take).ToListAsync();
@@ -172,6 +172,7 @@ public static class AttemptEndpoints
             status = r.Status.ToString().ToLowerInvariant(),
             completion = r.Completion,
             createdAt = r.CreatedAt,
+            startedAt = r.StartedAt,
             deadlineAt = r.DeadlineAt,
             finishedAt = r.FinishedAt,
             endReason = r.EndReason,

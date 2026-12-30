@@ -38,7 +38,7 @@ checkpoints:
     validator:
       type: replicationLag
       role: replica
-      maxLagSeconds: 15
+      maxLagSeconds: 5
       mustHaveIoRunning: true
   - id: replica-consistent
     title: "从库订单数据与主库一致"

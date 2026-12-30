@@ -210,6 +210,7 @@ public sealed partial class FaultInjector(
                 var signal = (Get(p, "signal") ?? "KILL").ToUpperInvariant();
                 if (signal == "KILL") await docker.KillContainerAsync(session.ContainerId, ct);
                 else await docker.StopContainerAsync(session.ContainerId, ct);
+                await store.SetContainerStateAsync(info.AttemptId, session.Role, "stopped", removed: false, ct);
                 var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Min(timeout, 30));
                 while (DateTimeOffset.UtcNow < deadline)
                 {
@@ -224,6 +225,7 @@ public sealed partial class FaultInjector(
                 var signal = (Get(p, "signal") ?? "TERM").ToUpperInvariant();
                 if (signal == "KILL") await docker.KillContainerAsync(session.ContainerId, ct);
                 else await docker.StopContainerAsync(session.ContainerId, ct);
+                await store.SetContainerStateAsync(info.AttemptId, session.Role, "stopped", removed: false, ct);
                 var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Min(timeout, 30));
                 while (DateTimeOffset.UtcNow < deadline)
                 {
