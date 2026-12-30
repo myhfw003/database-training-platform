@@ -10,6 +10,11 @@ public sealed record AttemptProvisionInfo(
 public sealed record AttemptStatusRow(
     long Id, long UserId, string Status, DateTimeOffset DeadlineAt, DateTimeOffset? ProvisionedAt, DateTimeOffset? FinishedAt);
 
+/// <summary>Worker 重启恢复所需的容器会话持久化信息（password_cipher 为密文）。</summary>
+public sealed record SandboxContainerSessionRow(
+    string Role, string ContainerName, string ContainerId, string NetworkName, string State,
+    string? Engine, int? Port, string? PasswordCipher);
+
 /// <summary>
 /// Worker 直接访问元数据库的窄接口（Dapper 风格原生 SQL；只操作编排/网关需要的表，避免复制 API 的 EF 模型）。
 /// </summary>
@@ -169,16 +174,19 @@ public sealed class WorkerStore
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task UpsertContainerAsync(long attemptId, string role, string containerName, string containerId, string networkName, string state, CancellationToken ct)
+    public async Task UpsertContainerAsync(long attemptId, string role, string containerName, string containerId, string networkName, string state, string? engine, int? port, string? passwordCipher, CancellationToken ct)
     {
         await using var conn = Open();
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
-            INSERT INTO attempt_containers (attempt_id, role, container_name, container_id, network_name, state, created_at)
-            VALUES (@attemptId, @role::container_role, @name, @cid, @network, @state, now())
+            INSERT INTO attempt_containers (attempt_id, role, container_name, container_id, network_name, state, created_at, engine, port, password_cipher)
+            VALUES (@attemptId, @role::container_role, @name, @cid, @network, @state, now(), @engine, @port, @cipher)
             ON CONFLICT (attempt_id, role) DO UPDATE
             SET container_name = EXCLUDED.container_name, container_id = EXCLUDED.container_id,
-                network_name = EXCLUDED.network_name, state = EXCLUDED.state, removed_at = NULL
+                network_name = EXCLUDED.network_name, state = EXCLUDED.state, removed_at = NULL,
+                engine = COALESCE(EXCLUDED.engine, attempt_containers.engine),
+                port = COALESCE(EXCLUDED.port, attempt_containers.port),
+                password_cipher = COALESCE(EXCLUDED.password_cipher, attempt_containers.password_cipher)
             """, conn);
         cmd.Parameters.AddWithValue("attemptId", attemptId);
         cmd.Parameters.AddWithValue("role", role);
@@ -186,7 +194,35 @@ public sealed class WorkerStore
         cmd.Parameters.AddWithValue("cid", containerId);
         cmd.Parameters.AddWithValue("network", networkName);
         cmd.Parameters.AddWithValue("state", state);
+        cmd.Parameters.AddWithValue("engine", (object?)engine ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("port", (object?)port ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("cipher", (object?)passwordCipher ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Worker 重启恢复：读取尝试仍存活（未 removed）的容器会话所需信息（含加密口令）。</summary>
+    public async Task<IReadOnlyList<SandboxContainerSessionRow>> GetContainerSessionRowsAsync(long attemptId, CancellationToken ct)
+    {
+        await using var conn = Open();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT role::text, container_name, container_id, network_name, state, engine, port, password_cipher
+            FROM attempt_containers
+            WHERE attempt_id = @id AND removed_at IS NULL
+            ORDER BY role
+            """, conn);
+        cmd.Parameters.AddWithValue("id", attemptId);
+        var list = new List<SandboxContainerSessionRow>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new SandboxContainerSessionRow(
+                r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4),
+                r.IsDBNull(5) ? null : r.GetString(5),
+                r.IsDBNull(6) ? null : r.GetInt32(6),
+                r.IsDBNull(7) ? null : r.GetString(7)));
+        }
+        return list;
     }
 
     public async Task SetContainerStateAsync(long attemptId, string role, string state, bool removed, CancellationToken ct)
@@ -195,7 +231,9 @@ public sealed class WorkerStore
         await conn.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
             UPDATE attempt_containers
-            SET state = @state, removed_at = CASE WHEN @removed THEN now() ELSE removed_at END
+            SET state = @state,
+                removed_at = CASE WHEN @removed THEN now() ELSE removed_at END,
+                password_cipher = CASE WHEN @removed THEN NULL ELSE password_cipher END
             WHERE attempt_id = @attemptId AND role = @role::container_role
             """, conn);
         cmd.Parameters.AddWithValue("attemptId", attemptId);
@@ -641,7 +679,7 @@ public sealed class WorkerStore
             await jobs.ExecuteNonQueryAsync(ct);
         }
         await using (var containers = new NpgsqlCommand("""
-            UPDATE attempt_containers SET removed_at = @now WHERE attempt_id = @id AND removed_at IS NULL
+            UPDATE attempt_containers SET removed_at = @now, password_cipher = NULL WHERE attempt_id = @id AND removed_at IS NULL
             """, conn, tx))
         {
             containers.Parameters.AddWithValue("id", attemptId);

@@ -343,6 +343,9 @@ public sealed class DtpDbContext(DbContextOptions<DtpDbContext> options) : DbCon
             e.Property(x => x.State).HasColumnName("state").IsRequired();
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.RemovedAt).HasColumnName("removed_at");
+            e.Property(x => x.Engine).HasColumnName("engine");
+            e.Property(x => x.Port).HasColumnName("port");
+            e.Property(x => x.PasswordCipher).HasColumnName("password_cipher");
             e.HasOne<Attempt>().WithMany().HasForeignKey(x => x.AttemptId).OnDelete(DeleteBehavior.Cascade);
         });
     }

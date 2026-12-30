@@ -14,7 +14,9 @@ namespace Dtp.Worker.Orchestration;
 public sealed class Reaper(
     WorkerStore store,
     DockerSandboxClient docker,
+    SandboxRegistry registry,
     InternalEventClient events,
+    InternalKeys internalKeys,
     IOptions<SandboxOptions> sandboxOptions,
     IOptions<OrchestrationOptions> options,
     ILogger<Reaper> logger) : BackgroundService
@@ -68,6 +70,14 @@ public sealed class Reaper(
         var lost = await store.GetLostSandboxAttemptsAsync(ct);
         foreach (var attempt in lost)
         {
+            // 公测 P1：ready/active 的尝试优先重建内存会话（容器与加密口令都在），不中断用户实验；
+            // provisioning 中或无法恢复（容器已不存在/凭据缺失）的才清理并置 failed。
+            if (attempt.Status is "ready" or "active" && await TryRecoverSessionsAsync(attempt.Id, ct))
+            {
+                logger.LogInformation("attempt {AttemptId} sandbox session recovered after worker restart (status={Status})",
+                    attempt.Id, attempt.Status);
+                continue;
+            }
             logger.LogWarning("attempt {AttemptId} lost its sandbox session after worker restart (status={Status}); cleaning up",
                 attempt.Id, attempt.Status);
             try
@@ -80,6 +90,46 @@ public sealed class Reaper(
             }
             await store.FailLostSandboxAttemptAsync(attempt.Id, "worker_restarted", ct);
         }
+    }
+
+    private async Task<bool> TryRecoverSessionsAsync(long attemptId, CancellationToken ct)
+    {
+        var rows = await store.GetContainerSessionRowsAsync(attemptId, ct);
+        if (rows.Count == 0) return false;
+        var sessions = new Dictionary<string, SandboxRoleSession>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            var password = SandboxCredentialCipher.Decrypt(row.PasswordCipher, internalKeys.HmacKey);
+            if (string.IsNullOrWhiteSpace(row.Engine) || row.Port is null || password is null)
+            {
+                return false;
+            }
+            string? ip;
+            try
+            {
+                // 容器不存在时 Inspect 会抛异常 → 走失败清理路径；被故障注入主动停止的容器仍可保留会话
+                ip = await docker.GetContainerIpAsync(row.ContainerId, row.NetworkName, ct);
+                if (string.IsNullOrWhiteSpace(ip) || ip == "invalid IP") ip = "";
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "container {ContainerId} of attempt {AttemptId} unavailable during recovery", row.ContainerId, attemptId);
+                return false;
+            }
+            logger.LogInformation("recovered session attempt {AttemptId} role {Role} engine {Engine} ip {Ip} port {Port}",
+                attemptId, row.Role, row.Engine, string.IsNullOrEmpty(ip) ? "(stopped)" : ip, row.Port);
+            sessions[row.Role] = new SandboxRoleSession(
+                row.Role, row.ContainerName, row.ContainerId, row.NetworkName, ip ?? "",
+                row.Engine, row.Port.Value, row.Engine == "mysql" ? "root" : "postgres",
+                password, "training", "");
+        }
+        // Worker 容器被 recreate 后不在旧沙箱网络上，必须先重新接入，否则 recovered 会话连不上数据库
+        foreach (var network in rows.Select(r => r.NetworkName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct(StringComparer.Ordinal))
+        {
+            await docker.ConnectSelfToNetworkByNameAsync(network, logger, ct);
+        }
+        registry.Set(attemptId, sessions);
+        return true;
     }
 
     public async Task RunOnceAsync(CancellationToken ct)

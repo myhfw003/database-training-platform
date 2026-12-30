@@ -2,17 +2,55 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
-  Alert, App, Button, Card, Descriptions, Input, List, Progress, Select, Space, Spin, Table, Tabs, Tag, Typography,
+  Alert, App, Button, Card, Descriptions, List, Select, Space, Spin, Table, Tabs, Tag, Typography,
 } from 'antd';
 import {
-  api, auth, postJson, putJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
+  api, auth, postJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
 } from '../api';
+import CompletionRing from '../components/CompletionRing';
+import SqlEditor from '../components/SqlEditor';
+import TerminalPane from '../components/TerminalPane';
+import ErCanvas from '../components/ErCanvas';
 
 const ACTIVE = ['queued', 'provisioning', 'ready', 'active'];
 const OPERABLE = ['ready', 'active'];
 
 type FileEntry = { path: string; sizeBytes: number; modifiedAt: string };
-type ErModelResp = { version: number; model: Record<string, unknown> | null; locked?: boolean };
+
+/** 操作反馈（F-04-02 的轻量实现）：根据 SQL 文本给出语句类型与目标对象提示。 */
+function describeSql(sqlText: string): { kind: string; target: string; note: string } {
+  const text = sqlText.replace(/--.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  const first = text.split(/\s+/)[0]?.toUpperCase() ?? '';
+  const tableMatch = text.match(/\b(?:FROM|INTO|UPDATE|TABLE|JOIN)\s+[`"']?([A-Za-z0-9_.]+)/i);
+  const target = tableMatch?.[1] ?? '—';
+  if (['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN', 'WITH'].includes(first)) {
+    return { kind: '读取查询', target, note: '只读语句，不修改数据；执行后自动触发完成度判定' };
+  }
+  if (['INSERT', 'UPDATE', 'DELETE', 'REPLACE'].includes(first)) {
+    return { kind: '数据写入', target, note: '写入语句会改变数据，请确认 WHERE 条件；大事务可回滚' };
+  }
+  if (['CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'RENAME'].includes(first)) {
+    return { kind: '结构变更 DDL', target, note: 'DDL 在 MySQL 中会隐式提交当前事务' };
+  }
+  if (['GRANT', 'REVOKE', 'CREATE USER', 'DROP USER'].includes(first) || /\b(GRANT|REVOKE)\b/i.test(first)) {
+    return { kind: '权限变更', target, note: '权限变更后需用目标账号验证最小权限' };
+  }
+  if (['KILL', 'SET', 'USE', 'START', 'STOP', 'RESET', 'CHANGE'].includes(first)) {
+    return { kind: '运维/会话控制', target, note: '影响当前会话、复制或容器服务状态' };
+  }
+  return { kind: '其他语句', target, note: '执行结果与耗时见下方' };
+}
+
+function toCsv(columns: { name: string }[], rows: unknown[][]): string {
+  const esc = (v: unknown) => {
+    if (v === null || v === undefined) return '';
+    const s = String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [columns.map((c) => esc(c.name)).join(',')];
+  for (const row of rows) lines.push(row.map(esc).join(','));
+  return `\ufeff${lines.join('\r\n')}`;
+}
 
 export default function WorkspacePage() {
   const { id } = useParams<{ id: string }>();
@@ -31,22 +69,22 @@ export default function WorkspacePage() {
   const [sql, setSql] = useState('SELECT 1;');
   const [sqlResult, setSqlResult] = useState<SqlExecResponse | null>(null);
   const [sqlRunning, setSqlRunning] = useState(false);
+  const [sqlHistory, setSqlHistory] = useState<string[]>(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(`dtp-sql-hist-${attemptId}`) ?? '[]') as string[];
+    } catch {
+      return [];
+    }
+  });
 
-  // 终端
-  const [termOutput, setTermOutput] = useState('');
-  const [termInput, setTermInput] = useState('');
-  const wsRef = useRef<WebSocket | null>(null);
-  const wsRoleRef = useRef<string | null>(null);
-  const [termConnected, setTermConnected] = useState(false);
+  // 完成度变化 / 倒计时 / 检查状态
+  const prevCheckpointRef = useRef<Record<string, string>>({});
+  const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // 工作区文件
   const [files, setFiles] = useState<FileEntry[]>([]);
-
-  // ER 模型
-  const [erModel, setErModel] = useState('{\n  "tables": []\n}');
-  const [erVersion, setErVersion] = useState(0);
-  const [erDdl, setErDdl] = useState('');
-  const [erLocked, setErLocked] = useState(false);
 
   const controlContainer = async (role: string, action: 'start' | 'stop') => {
     try {
@@ -107,52 +145,7 @@ export default function WorkspacePage() {
     };
   }, [attemptId, refresh]);
 
-  // 进入终端标签时自动申请 ticket 并连接；切换角色时断开重连
-  useEffect(() => {
-    if (wsRef.current && wsRoleRef.current !== dbRole) {
-      wsRef.current.close();
-      wsRef.current = null;
-      wsRoleRef.current = null;
-    }
-    if (activeTab !== 'terminal' || !attempt || !OPERABLE.includes(attempt.status) || wsRef.current) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const t = await postJson<{ ticket: string; role: string }>(`/api/v1/attempts/${attemptId}/terminal-ticket`, { role: dbRole });
-        if (cancelled) return;
-        const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-        const ws = new WebSocket(`${proto}://${location.host}/terminal/ws?ticket=${encodeURIComponent(t.ticket)}&role=${encodeURIComponent(t.role)}`);
-        wsRef.current = ws;
-        wsRoleRef.current = dbRole;
-        ws.onopen = () => {
-          setTermConnected(true);
-          ws.send(JSON.stringify({ type: 'resize', cols: 120, rows: 30 }));
-        };
-        ws.onmessage = (ev) => setTermOutput((prev) => (prev + String(ev.data)).slice(-20000));
-        ws.onclose = () => {
-          // 切换角色时会先关闭旧连接再新建，避免旧连接的 onclose 把新连接引用清空
-          if (wsRef.current === ws) {
-            setTermConnected(false);
-            wsRef.current = null;
-            wsRoleRef.current = null;
-          }
-        };
-        ws.onerror = () => setTermConnected(false);
-      } catch (e) {
-        message.error(e instanceof Error ? e.message : '终端连接失败');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, attempt, attemptId, dbRole, message]);
-
-  useEffect(() => {
-    return () => {
-      wsRef.current?.close();
-      wsRef.current = null;
-    };
-  }, []);
+  const handleTermError = useCallback((msg: string) => message.error(msg), [message]);
 
   const loadFiles = useCallback(async () => {
     try {
@@ -166,20 +159,29 @@ export default function WorkspacePage() {
     if (activeTab === 'files') loadFiles();
   }, [activeTab, loadFiles]);
 
-  const loadErModel = useCallback(async () => {
-    try {
-      const resp = await api<ErModelResp>(`/api/v1/attempts/${attemptId}/er-model`);
-      setErVersion(resp.version);
-      setErLocked(Boolean(resp.locked));
-      if (resp.model) setErModel(JSON.stringify(resp.model, null, 2));
-    } catch {
-      // 忽略
-    }
-  }, [attemptId]);
-
+  // 倒计时每秒刷新
   useEffect(() => {
-    if (activeTab === 'er') loadErModel();
-  }, [activeTab, loadErModel]);
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // 完成度下降检测：记录上次检查点状态，已达成的检查点变为未达成时提示
+  useEffect(() => {
+    if (!progress) return;
+    const prev = prevCheckpointRef.current;
+    const next: Record<string, string> = {};
+    const drops: string[] = [];
+    for (const cp of progress.checkpoints) {
+      next[cp.id] = cp.status;
+      if (prev[cp.id] === 'met' && cp.status === 'unmet') drops.push(cp.title);
+    }
+    prevCheckpointRef.current = next;
+    if (drops.length > 0) {
+      setDropNotice(`完成度下降：检查点「${drops[0]}」由已达成变为未达成${drops.length > 1 ? ` 等 ${drops.length} 项` : ''}`);
+      const timer = window.setTimeout(() => setDropNotice(null), 6000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [progress]);
 
   if (loading) {
     return (
@@ -196,14 +198,23 @@ export default function WorkspacePage() {
   const operable = OPERABLE.includes(status);
   const canEnd = status === 'queued' || operable;
   const roleOptions = (attempt.containers.length > 0 ? attempt.containers.map((c) => c.role) : ['primary']).map((r) => ({ label: `角色：${r}`, value: r }));
+  const completionValue = Number(progress?.completion ?? attempt.completion);
+  const remainMs = new Date(attempt.deadlineAt).getTime() - nowMs;
+  const remainMin = Math.floor(Math.max(0, remainMs) / 60000);
+  const remainSec = Math.floor((Math.max(0, remainMs) % 60000) / 1000);
+  const countdownText = remainMs <= 0 ? '已超时' : `${String(remainMin).padStart(2, '0')}:${String(remainSec).padStart(2, '0')}`;
+  const deadlineSoon = remainMs > 0 && remainMs <= 10 * 60 * 1000;
 
   const manualCheck = async () => {
+    setChecking(true);
     try {
       const resp = await postJson<{ finished: boolean; progress: ProgressInfo }>(`/api/v1/attempts/${attemptId}/check`, {});
       setProgress(resp.progress);
       message[resp.finished ? 'success' : 'info'](resp.finished ? '检查完成' : '判定仍在进行，稍后自动刷新');
     } catch (e) {
       message.error(e instanceof Error ? e.message : '检查失败');
+    } finally {
+      setChecking(false);
     }
   };
 
@@ -247,8 +258,18 @@ export default function WorkspacePage() {
   const runSql = async () => {
     if (!sql.trim()) return;
     setSqlRunning(true);
+    const executed = sql;
     try {
-      setSqlResult(await api<SqlExecResponse>(`/api/v1/attempts/${attemptId}/sql`, { method: 'POST', body: JSON.stringify({ role: dbRole, sql }) }));
+      setSqlResult(await api<SqlExecResponse>(`/api/v1/attempts/${attemptId}/sql`, { method: 'POST', body: JSON.stringify({ role: dbRole, sql: executed }) }));
+      setSqlHistory((prev) => {
+        const next = [executed, ...prev.filter((x) => x !== executed)].slice(0, 20);
+        try {
+          sessionStorage.setItem(`dtp-sql-hist-${attemptId}`, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
       refresh();
     } catch (e) {
       message.error(e instanceof Error ? e.message : '执行失败');
@@ -257,10 +278,16 @@ export default function WorkspacePage() {
     }
   };
 
-  const sendTermInput = () => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(termInput + '\n');
-    setTermInput('');
+  const exportCsv = () => {
+    if (!sqlResult?.columns?.length) return;
+    const csv = toCsv(sqlResult.columns, sqlResult.rows ?? []);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `attempt-${attemptId}-result.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const downloadFile = async (path: string) => {
@@ -281,42 +308,6 @@ export default function WorkspacePage() {
     }
   };
 
-  const saveErModel = async () => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(erModel);
-    } catch {
-      message.error('模型 JSON 格式不正确');
-      return;
-    }
-    try {
-      const resp = await putJson<{ version: number }>(`/api/v1/attempts/${attemptId}/er-model`, { model: parsed, baseVersion: erVersion });
-      setErVersion(resp.version);
-      message.success(`已保存为版本 ${resp.version}`);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '保存失败');
-    }
-  };
-
-  const generateDdl = async () => {
-    try {
-      const resp = await postJson<{ engine: string; ddl: string }>(`/api/v1/attempts/${attemptId}/er-model/ddl`, {});
-      setErDdl(resp.ddl);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '生成 DDL 失败');
-    }
-  };
-
-  const importFromSandbox = async () => {
-    try {
-      const resp = await postJson<{ version: number; model: Record<string, unknown> }>(`/api/v1/attempts/${attemptId}/er-model/import`, { role: dbRole });
-      setErVersion(resp.version);
-      setErModel(JSON.stringify(resp.model, null, 2));
-      message.success(`已从沙箱反向导入（版本 ${resp.version}）`);
-    } catch (e) {
-      message.error(e instanceof Error ? e.message : '反向导入失败');
-    }
-  };
 
   const statusTag = (
     <Tag color={status === 'completed' ? 'success' : operable ? 'processing' : status === 'queued' || status === 'provisioning' ? 'blue' : 'default'}>
@@ -347,19 +338,21 @@ export default function WorkspacePage() {
           </Space>
         </Space>
         <Space style={{ marginTop: 12, width: '100%' }} size={24} wrap>
-          <div style={{ minWidth: 200, flex: 1 }}>
-            <Typography.Text type="secondary">当前完成度</Typography.Text>
-            <Progress percent={Number(progress?.completion ?? attempt.completion)} status={status === 'completed' ? 'success' : 'active'} />
-          </div>
+          <CompletionRing percent={completionValue} completed={status === 'completed'} dropped={Boolean(dropNotice)} />
           <Descriptions size="small" column={2}>
             <Descriptions.Item label="引擎">{attempt.task?.dbEngine}</Descriptions.Item>
             <Descriptions.Item label="拓扑">{attempt.task?.topology}</Descriptions.Item>
+            <Descriptions.Item label="剩余时间">
+              <Tag color={remainMs <= 0 ? 'default' : deadlineSoon ? 'orange' : 'blue'}>{countdownText}</Tag>
+              {deadlineSoon && <Typography.Text type="warning">不足 10 分钟</Typography.Text>}
+            </Descriptions.Item>
             <Descriptions.Item label="截止时间">{new Date(attempt.deadlineAt).toLocaleString()}</Descriptions.Item>
-            <Descriptions.Item label="沙箱容器">
+            <Descriptions.Item label="沙箱容器" span={2}>
               {attempt.containers.length === 0 ? '—' : attempt.containers.map((c) => `${c.role}:${c.state}`).join('，')}
             </Descriptions.Item>
           </Descriptions>
         </Space>
+        {dropNotice && <Alert style={{ marginTop: 10 }} type="warning" showIcon message={dropNotice} />}
       </Card>
 
       <Card size="small">
@@ -376,9 +369,10 @@ export default function WorkspacePage() {
                     <Alert type="info" showIcon message={status === 'queued' || status === 'provisioning' ? '环境准备中，就绪后即可操作' : '实验已结束，以下为冻结结果'} />
                   )}
                   <Space>
-                    <Button type="primary" disabled={!operable} onClick={manualCheck}>
+                    <Button type="primary" loading={checking} disabled={!operable} onClick={manualCheck}>
                       立即检查
                     </Button>
+                    {checking && <Typography.Text type="secondary">正在检查…</Typography.Text>}
                     {progress?.lastEvaluation && (
                       <Typography.Text type="secondary">
                         最近判定：{new Date(progress.lastEvaluation.finishedAt).toLocaleTimeString()}（{progress.lastEvaluation.trigger}
@@ -425,14 +419,8 @@ export default function WorkspacePage() {
               key: 'sql',
               label: 'SQL 工作台',
               children: (
-                <Space direction="vertical" style={{ width: '100%' }}>
-                  <Input.TextArea
-                    className="sql-textarea"
-                    rows={6}
-                    value={sql}
-                    onChange={(e) => setSql(e.target.value)}
-                    style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
-                  />
+                <Space direction="vertical" style={{ width: '100%' }} size={10}>
+                  <SqlEditor value={sql} onChange={setSql} onExecute={runSql} readOnly={!operable} height={220} />
                   <Space wrap>
                     <Select
                       size="small"
@@ -442,10 +430,38 @@ export default function WorkspacePage() {
                       options={roleOptions}
                     />
                     <Button type="primary" loading={sqlRunning} disabled={!operable} onClick={runSql}>
-                      执行
+                      执行（Ctrl+Enter）
                     </Button>
+                    {sqlResult?.ok && sqlResult.columns.length > 0 && (
+                      <Button disabled={!operable} onClick={exportCsv}>
+                        导出 CSV
+                      </Button>
+                    )}
                     <Typography.Text type="secondary">执行结果自动触发判定</Typography.Text>
                   </Space>
+                  {sqlHistory.length > 0 && (
+                    <Card size="small" title="本次尝试 SQL 历史（点击回填）">
+                      <Space direction="vertical" size={4} style={{ width: '100%', maxHeight: 140, overflow: 'auto' }}>
+                        {sqlHistory.map((h, idx) => (
+                          <Typography.Link
+                            key={idx}
+                            onClick={() => setSql(h)}
+                            style={{ whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
+                          >
+                            {h.length > 120 ? `${h.slice(0, 120)}…` : h}
+                          </Typography.Link>
+                        ))}
+                      </Space>
+                    </Card>
+                  )}
+                  {sqlResult?.ok && (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message={`这条语句发生了什么：${describeSql(sql).kind} · 目标 ${describeSql(sql).target}`}
+                      description={describeSql(sql).note}
+                    />
+                  )}
                   {sqlResult && (
                     <Card size="small">
                       {sqlResult.ok ? (
@@ -490,37 +506,24 @@ export default function WorkspacePage() {
               key: 'terminal',
               label: '终端',
               children: (
-                <Space direction="vertical" style={{ width: '100%' }}>
-                  <Space wrap>
-                    <Tag color={termConnected ? 'success' : 'default'}>{termConnected ? '已连接' : operable ? '未连接' : '不可用'}</Tag>
-                    <Select size="small" style={{ width: 140 }} value={dbRole} onChange={(v) => setDbRole(v)} options={roleOptions} />
-                    <Typography.Text type="secondary">输入命令后回车，输出显示在下方（简易终端）</Typography.Text>
-                  </Space>
-                  <pre className="terminal" style={{ maxHeight: 320, overflow: 'auto', margin: 0 }}>{termOutput || '（暂无输出）'}</pre>
-                  <Space.Compact style={{ width: '100%' }}>
-                    <Input
-                      value={termInput}
-                      disabled={!termConnected}
-                      onChange={(e) => setTermInput(e.target.value)}
-                      onPressEnter={sendTermInput}
-                      placeholder={termConnected ? '输入命令，如 mysql --version' : '终端未连接'}
-                    />
-                    <Button type="primary" disabled={!termConnected} onClick={sendTermInput}>
-                      发送
-                    </Button>
-                  </Space.Compact>
-                  <Button
-                    size="small"
-                    disabled={!termConnected}
-                    onClick={() => {
-                      wsRef.current?.close();
-                      wsRef.current = null;
-                      setTermOutput('');
-                    }}
-                  >
-                    清空并断开
-                  </Button>
-                </Space>
+                <Tabs
+                  size="small"
+                  activeKey={dbRole}
+                  onChange={setDbRole}
+                  destroyOnHidden
+                  items={roleOptions.map((r) => ({
+                    key: r.value,
+                    label: r.label,
+                    children: (
+                      <TerminalPane
+                        attemptId={attemptId}
+                        role={r.value}
+                        operable={operable}
+                        onError={handleTermError}
+                      />
+                    ),
+                  }))}
+                />
               ),
             },
             {
@@ -551,31 +554,22 @@ export default function WorkspacePage() {
               key: 'er',
               label: 'ER 建模',
               children: (
-                <Space direction="vertical" style={{ width: '100%' }}>
+                <Space direction="vertical" style={{ width: '100%' }} size={10}>
                   <Space wrap>
-                    <Typography.Text type="secondary">当前版本 v{erVersion}{erLocked ? '（已锁定）' : ''}，模型 JSON：tables[].columns[]/indexes[]/foreignKeys[]</Typography.Text>
+                    <Select size="small" style={{ width: 140 }} value={dbRole} onChange={(v) => setDbRole(v)} options={roleOptions} />
+                    <Typography.Text type="secondary">画布编辑、撤销重做（50 步）、5 秒自动保存、模型校验提示与 PNG/SVG 导出；反向导入与“在沙箱执行 DDL”使用上方角色</Typography.Text>
                   </Space>
-                  <Input.TextArea
-                    rows={12}
-                    value={erModel}
-                    disabled={erLocked}
-                    onChange={(e) => setErModel(e.target.value)}
-                    style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
+                  <ErCanvas
+                    attemptId={attemptId}
+                    operable={operable}
+                    role={dbRole}
+                    dbEngine={attempt.task?.dbEngine ?? ''}
+                    onExecuteDdl={async (ddlText) => {
+                      const resp = await postJson<SqlExecResponse>(`/api/v1/attempts/${attemptId}/sql`, { role: dbRole, sql: ddlText });
+                      if (!resp.ok) throw new Error(resp.error?.message ?? '执行 DDL 失败');
+                      refresh();
+                    }}
                   />
-                  <Space wrap>
-                    <Button type="primary" disabled={erLocked || !operable} onClick={saveErModel}>
-                      保存模型
-                    </Button>
-                    <Button disabled={!operable} onClick={generateDdl}>
-                      生成 DDL
-                    </Button>
-                    <Button disabled={erLocked || !operable} onClick={importFromSandbox}>
-                      从沙箱反向导入
-                    </Button>
-                  </Space>
-                  {erDdl && (
-                    <Input.TextArea readOnly rows={12} value={erDdl} style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }} />
-                  )}
                 </Space>
               ),
             },

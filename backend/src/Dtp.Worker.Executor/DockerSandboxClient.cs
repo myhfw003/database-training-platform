@@ -127,6 +127,25 @@ public sealed class DockerSandboxClient : IDisposable
         }
     }
 
+    /// <summary>Worker 容器被 recreate 后需要重新加入已有沙箱网络，否则无法访问旧沙箱数据库。</summary>
+    public async Task ConnectSelfToNetworkByNameAsync(string networkName, ILogger logger, CancellationToken ct = default)
+    {
+        var existing = await _client.Networks.ListNetworksAsync(new NetworksListParameters
+        {
+            Filters = new Dictionary<string, IDictionary<string, bool>>
+            {
+                ["name"] = new Dictionary<string, bool> { [networkName] = true },
+            },
+        }, ct);
+        var found = existing.FirstOrDefault(n => n.Name == networkName);
+        if (found is null)
+        {
+            logger.LogWarning("sandbox network {Network} not found during recovery", networkName);
+            return;
+        }
+        await ConnectSelfToNetworkAsync(found.ID, logger, ct);
+    }
+
     public async Task DisconnectSelfAsync(string networkId, CancellationToken ct = default)
     {
         try

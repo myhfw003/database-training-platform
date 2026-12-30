@@ -12,8 +12,8 @@
 | M1 | 开放注册、场景目录、故障案例入口（后端接口、种子数据、SignalR Hub 骨架） | 已完成（代码级；无数据库环境未做接口联调） |
 | M2 | 单节点沙箱、队列、状态机、终端与 SQL 网关 | 已完成（代码级；本机无 Docker/PostgreSQL，未做容器与接口联调） |
 | M3 | 实验包、参数化、校验器、实时完成度 | 完成（代码级）：参数派生/渲染、完成度与提示折减、实时判定与九种校验器、周期判定、进度推送；实验包上传+静态检查、试运行、发布；数据生成器与真值写入；沙箱 init/seed 初始化。对象存储已切换为 MinIO（S3 兼容，官方镜像下架，由 build-minio-image.sh 源码构建） |
-| M6（后端） | ER 模型版本持久化（乐观锁、20 版保留、终态冻结）、正向 DDL（MySQL/PG）、反向导入（information_schema）、erModelAssert 判定 | 后端完成（代码级）；画布前端待做 |
-| M7（用户端部分） | 正式前端：登录/注册、场景广场+故障案例、实验详情、工作区（任务说明/完成度/提示/立即检查、SQL 工作台、简易终端、文件、ER 建模、拓扑）、我的记录；SignalR 订阅 + 轮询兜底 | 完成（构建通过，未与后端联调） |
+| M6（后端+前端） | ER 模型版本持久化（乐观锁、20 版保留、终态冻结）、正向 DDL（MySQL/PG）、反向导入（information_schema）、erModelAssert 判定；**React Flow 画布**（表/列/主键/外键/索引编辑、拖拽布局、撤销重做 50 步、5 秒自动保存、模型校验提示、DDL 预览/复制/在沙箱执行、导出 SQL/PNG/SVG、反向导入替换/合并） | 完成，已在 Docker 部署环境用浏览器实测 |
+| M7（用户端部分） | 正式前端：登录/注册、场景广场+故障案例、实验详情、工作区（完成度环+倒计时+下降提示、提示/立即检查、**Monaco SQL 工作台**（角色选择、Ctrl+Enter、CSV 导出、SQL 历史、语句反馈）、**xterm.js 终端**（按角色分标签、自适应、64KB 粘贴上限）、文件、ER 建模、拓扑）、我的记录；SignalR 订阅 + 轮询兜底 | 完成，已在 Docker 部署环境用浏览器实测（含迁移拓扑 target 角色终端/SQL） |
 | M4（故障注入） | 故障注入执行器（BIZ sql、OPS container/control）、`files/injections` 解包与注入脚本、40 个故障目录类型种子、注入时机校验 | 完成（代码级，未在 Docker 环境实测）：BIZ 全部、OPS-DISK-FULL / SERVICE-STOPPED / BACKUP-FILE-TRUNCATED / LOCK-CONTENTION / DEADLOCK / CONNECTION-EXHAUSTED / SLOW-QUERY / CONFIG-OVERRIDE / BINLOG-DISABLED；OPS-DATA-DIR-CORRUPT 与 MIG/REP 执行器待 M5 |
 | M5（主从与迁移拓扑） | 多节点编排（mysql-replication / pg-replication / migration）、内置拓扑脚本（mysql-setup-replication、mysql-rebuild-replica、pg-setup-replication、pg-reset-standby）、topologySetup 执行、rebuild_replica 作业与接口、MIG/REP 全部故障类型注入（含 OPS-DATA-DIR-CORRUPT）、工具箱镜像定义与白名单 | 完成（代码级，未在 Docker 环境实测）；REP-SERVER-ID-DUPLICATE 限定 MySQL 拓扑（PG 无 server_id 语义），REP-SKIPPED-TRANSACTION 在 PG 上按文档无等价操作，通过“重建从库”恢复 |
 | M7（管理端与发布端） | 发布者页面（上传/校验/试运行/发布/我的实验包/统计）、`GET /api/v1/packages`、`GET /api/v1/me/stats`、`GET /api/v1/packages/{slug}/versions/{version}/trial`；管理员页面（用户管理、平台配置、系统状态、实验包下线与全平台统计）及对应接口 | 完成（前端构建通过，未与后端联调） |

@@ -179,6 +179,17 @@ app.MapPost("/internal/attempts/{id:long}/containers/{role}/{action}", async (
     else if (act == "start")
     {
         await docker.StartContainerAsync(session.ContainerId, ctx.RequestAborted);
+        // 容器停止时 Docker 的 IP 为 "invalid IP"；启动后刷新会话 IP 并等待网络端点就绪
+        for (var i = 0; i < 30; i++)
+        {
+            var ip = await docker.GetContainerIpAsync(session.ContainerId, session.NetworkName, ctx.RequestAborted);
+            if (!string.IsNullOrWhiteSpace(ip) && ip != "invalid IP")
+            {
+                registry.UpdateIpAddress(id, role, ip);
+                break;
+            }
+            await Task.Delay(100, ctx.RequestAborted);
+        }
     }
     else
     {

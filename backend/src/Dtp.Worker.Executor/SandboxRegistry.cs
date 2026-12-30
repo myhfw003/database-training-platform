@@ -27,6 +27,18 @@ public sealed class SandboxRegistry
 
     public void Remove(long attemptId) => _sessions.TryRemove(attemptId, out _);
 
+    /// <summary>容器启动/停止后刷新会话 IP（停止的容器 Docker 会返回 "invalid IP" 或空串）。</summary>
+    public bool UpdateIpAddress(long attemptId, string role, string ipAddress)
+    {
+        if (!_sessions.TryGetValue(attemptId, out var roles) || !roles.TryGetValue(role, out var session)) return false;
+        var next = new Dictionary<string, SandboxRoleSession>(roles, StringComparer.Ordinal)
+        {
+            [role] = session with { IpAddress = ipAddress },
+        };
+        _sessions[attemptId] = next;
+        return true;
+    }
+
     public bool TryGetRole(long attemptId, string role, out SandboxRoleSession session)
     {
         if (_sessions.TryGetValue(attemptId, out var roles) && roles.TryGetValue(role, out var found))

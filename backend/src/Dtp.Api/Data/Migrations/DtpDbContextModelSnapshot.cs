@@ -175,10 +175,22 @@ namespace Dtp.Api.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("Engine")
+                        .HasColumnType("text")
+                        .HasColumnName("engine");
+
                     b.Property<string>("NetworkName")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("network_name");
+
+                    b.Property<string>("PasswordCipher")
+                        .HasColumnType("text")
+                        .HasColumnName("password_cipher");
+
+                    b.Property<int?>("Port")
+                        .HasColumnType("integer")
+                        .HasColumnName("port");
 
                     b.Property<int?>("PublishedPort")
                         .HasColumnType("integer")

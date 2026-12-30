@@ -21,6 +21,7 @@ public sealed class AttemptOrchestrator(
     InternalEventClient events,
     Evaluator evaluator,
     PackageProvisioner provisioner,
+    InternalKeys internalKeys,
     IOptions<SandboxOptions> sandboxOptions,
     ILogger<AttemptOrchestrator> logger)
 {
@@ -89,6 +90,8 @@ public sealed class AttemptOrchestrator(
             }
 
             var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            // 公测 P1：口令明文只留在 Worker 内存与容器启动参数；密文写入 attempt_containers 供 Worker 重启后恢复会话
+            var passwordCipher = SandboxCredentialCipher.Encrypt(password, internalKeys.HmacKey);
             const string database = "training";
             var multi = topology != "single";
             var memoryMiB = ReadInt(root, "limits", "memoryMiB") ?? (multi ? Math.Min(512, _sandbox.MemoryMiB) : _sandbox.MemoryMiB);
@@ -139,7 +142,7 @@ public sealed class AttemptOrchestrator(
                 var handle = await docker.CreateAndStartAsync(new SandboxContainerSpec(
                     attemptId, info.UserId, info.TaskId, spec.Role, spec.Image, containerName, networkName, workspaceDir, env,
                     memoryMiB, cpuCores, _sandbox.PidsLimit, cmd, _sandbox.DiskLimitMiB), ct);
-                await store.UpsertContainerAsync(attemptId, spec.Role, containerName, handle.ContainerId, networkName, "created", ct);
+                await store.UpsertContainerAsync(attemptId, spec.Role, containerName, handle.ContainerId, networkName, "created", null, null, null, ct);
                 var ip = await WaitForIpAsync(handle.ContainerId, networkName, ct);
                 handles[spec.Role] = (handle, ip);
             }
@@ -153,7 +156,7 @@ public sealed class AttemptOrchestrator(
                 {
                     await WaitForDatabaseAsync(spec.Engine, ip, port, password, database, ct);
                 }
-                await store.UpsertContainerAsync(attemptId, spec.Role, handle.ContainerName, handle.ContainerId, networkName, "ready", ct);
+                await store.UpsertContainerAsync(attemptId, spec.Role, handle.ContainerName, handle.ContainerId, networkName, "ready", spec.Engine, port, passwordCipher, ct);
                 sessions[spec.Role] = new SandboxRoleSession(
                     spec.Role, handle.ContainerName, handle.ContainerId, networkName, ip, spec.Engine, port,
                     spec.Engine == "mysql" ? "root" : "postgres", password, database, spec.Image);
