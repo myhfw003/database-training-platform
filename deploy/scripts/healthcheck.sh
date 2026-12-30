@@ -6,6 +6,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY_DIR="$(dirname "$SCRIPT_DIR")"
 cd "$DEPLOY_DIR"
 
+# 从 deploy/.env 读取 DTP_ALERT_WEBHOOK 等运维配置（不覆盖调用方已显式传入的环境变量）
+if [[ -f .env ]]; then
+  while IFS='=' read -r key value; do
+    if [[ "$key" =~ ^(DTP_[A-Z0-9_]+)$ && -z "${!key:-}" ]]; then
+      export "$key=$value"
+    fi
+  done < .env
+fi
+
 LOG_FILE="${DTP_HEALTH_LOG:-/data/dtp/logs/healthcheck.log}"
 DATA_DIR="${DTP_DATA_DIR:-/data/dtp}"
 THRESHOLD="${DTP_DISK_THRESHOLD:-85}"

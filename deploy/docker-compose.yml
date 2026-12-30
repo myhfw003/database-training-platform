@@ -67,8 +67,9 @@ services:
       Api__TrustForwardedHeaders: "true"
       BootstrapAdmin__Username: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BootstrapAdmin__Password: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-      # 公测快捷登录（登录页一键登录 admin / demo）；正式环境设为 false 关闭
-      QuickLogin__Enabled: ${QUICK_LOGIN_ENABLED:-true}
+      # 快捷登录（登录页免密一键登录 admin / demo）；默认关闭，仅内网公测临时开启
+      QuickLogin__Enabled: ${QUICK_LOGIN_ENABLED:-false}
+      DTP_VERSION: ${DTP_TAG}
       QuickLogin__AdminUsername: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
       QuickLogin__DemoUsername: ${QUICK_LOGIN_DEMO_USERNAME:-demo}
       QuickLogin__DemoPassword: ${QUICK_LOGIN_DEMO_PASSWORD:-Demo12345}
@@ -119,6 +120,7 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
       Storage__DataDir: /data/dtp
       Api__InternalBaseUrl: http://api:8080
+      DTP_VERSION: ${DTP_TAG}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/dtp:/data/dtp
