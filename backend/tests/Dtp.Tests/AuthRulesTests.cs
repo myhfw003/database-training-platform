@@ -53,4 +53,33 @@ public class AuthRulesTests
             ["design", "seed", "backup", "migrate", "perf", "security", "replication"],
             AuthRules.KnownScenarioSlugs);
     }
+
+    [Fact]
+    public void QuickLogin_test_usernames_use_defaults_when_unset()
+    {
+        Assert.Equal(
+            ["demo", "teacher", "student1", "student2"],
+            AuthRules.ParseQuickLoginTestUsernames(null));
+    }
+
+    [Fact]
+    public void QuickLogin_test_usernames_keep_legacy_demo_first_dedupe_and_skip_invalid()
+    {
+        Assert.Equal(
+            ["demo", "teacher", "student1", "student2"],
+            AuthRules.ParseQuickLoginTestUsernames("teacher,student1,student2", "demo"));
+        Assert.Equal(
+            ["demo2", "alice", "bob"],
+            AuthRules.ParseQuickLoginTestUsernames(" alice,bob,bad-name, ,alice ", "demo2"));
+    }
+
+    [Fact]
+    public void QuickLogin_test_account_metadata_has_defaults()
+    {
+        Assert.Equal("演示用户", AuthRules.QuickLoginDisplayName("demo"));
+        Assert.Equal("学生测试 A", AuthRules.QuickLoginDisplayName("student1"));
+        Assert.Equal("custom", AuthRules.QuickLoginDisplayName("custom"));
+        Assert.Contains("普通权限", AuthRules.QuickLoginDescription("teacher"));
+        Assert.Contains("普通权限", AuthRules.QuickLoginDescription("custom"));
+    }
 }

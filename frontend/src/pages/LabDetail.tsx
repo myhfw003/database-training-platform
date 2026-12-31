@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { App, Button, Card, Descriptions, List, Space, Spin, Tag, Typography } from 'antd';
-import { api, difficultyText, postJson, type TaskDetail } from '../api';
+import { App, Button, Spin, Tag } from 'antd';
+import { ClockCircleOutlined, DatabaseOutlined, NodeIndexOutlined, PlayCircleOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { api, difficultyText, engineText, postJson, type TaskDetail } from '../api';
+import PageHeader from '../components/PageHeader';
+
+const TOPOLOGY_LABEL: Record<string, string> = {
+  single: '单节点',
+  migration: '迁移',
+  'mysql-replication': 'MySQL 主从复制',
+  'pg-replication': 'PostgreSQL 主从复制',
+};
 
 export default function LabDetailPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -48,64 +57,139 @@ export default function LabDetailPage() {
     );
   }
   if (!detail) {
-    return <Typography.Paragraph type="secondary">实验不存在或尚未发布。</Typography.Paragraph>;
+    return <div className="surface empty-hint">实验不存在或尚未发布。</div>;
   }
 
   const totalWeight = detail.checkpoints.reduce((sum, c) => sum + c.weight, 0);
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%', maxWidth: 960 }}>
-      <Card
-        title={
-          <Space>
-            <span>{detail.title}</span>
-            <Tag>{detail.scenario.name}</Tag>
-            <Tag color="blue">{difficultyText(detail.difficulty)}</Tag>
-          </Space>
+    <div>
+      <PageHeader
+        title={detail.title}
+        subtitle={
+          <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Tag style={{ marginInlineEnd: 0 }}>{detail.scenario.name}</Tag>
+            <Tag color="cyan" style={{ marginInlineEnd: 0 }}>
+              {difficultyText(detail.difficulty)}
+            </Tag>
+            {detail.tags.map((t) => (
+              <span key={t} style={{ fontSize: 12, color: 'var(--text-3)' }}>
+                #{t}
+              </span>
+            ))}
+          </span>
         }
-        extra={
-          <Button type="primary" loading={starting} onClick={start}>
-            {detail.my.state === 'in_progress' ? '继续安排新一次尝试' : '开始实验'}
-          </Button>
-        }
-      >
-        <Typography.Paragraph>{detail.summary}</Typography.Paragraph>
-        <Descriptions size="small" column={2}>
-          <Descriptions.Item label="数据库引擎">{detail.dbEngine === 'both' ? 'MySQL / PostgreSQL' : detail.dbEngine}</Descriptions.Item>
-          <Descriptions.Item label="拓扑">{detail.topology}</Descriptions.Item>
-          <Descriptions.Item label="预计用时">{detail.estimatedMinutes} 分钟</Descriptions.Item>
-          <Descriptions.Item label="我的状态">
-            {detail.my.state === 'completed' ? '已完成 100%' : detail.my.state === 'in_progress' ? `进行中 ${detail.my.completion}%` : '未开始'}
-          </Descriptions.Item>
-        </Descriptions>
-        <Space wrap style={{ marginTop: 8 }}>
-          {detail.tags.map((t) => (
-            <Tag key={t}>{t}</Tag>
-          ))}
-        </Space>
-      </Card>
+        extra={<Button onClick={() => navigate('/')}>返回场景广场</Button>}
+      />
 
-      <Card title="检查点与权重" size="small">
-        <List
-          dataSource={detail.checkpoints}
-          locale={{ emptyText: '该实验暂未声明检查点' }}
-          renderItem={(c) => (
-            <List.Item
-              extra={
-                <Tag color="blue">{totalWeight > 0 ? `${Math.round((c.weight / totalWeight) * 100)}%` : '—'}</Tag>
-              }
-            >
-              <Space>
-                <Typography.Text>{c.title}</Typography.Text>
-                {c.hasHint && <Tag>提供提示</Tag>}
-              </Space>
-            </List.Item>
-          )}
-        />
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 8, fontSize: 12 }}>
-          完成度 = 100 × Σ(权重 × 提示系数 × 是否达成) / 总权重；查看提示后该检查点的提示系数降为 0.5，且不可撤销。
-        </Typography.Paragraph>
-      </Card>
-    </Space>
+      <div className="detail-grid">
+        <div style={{ display: 'grid', gap: 18 }}>
+          <section className="surface">
+            <div className="surface-head">
+              <h2 className="surface-title">实验说明</h2>
+            </div>
+            <div className="surface-body">
+              <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 13.5, lineHeight: 1.8 }}>{detail.summary}</p>
+              {detail.knowledgePoints.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+                    涉及知识点
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {detail.knowledgePoints.map((k) => (
+                      <span key={k} className="pill">
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="surface">
+            <div className="surface-head">
+              <h2 className="surface-title">
+                检查点与权重 <span className="section-count">{detail.checkpoints.length} 项</span>
+              </h2>
+            </div>
+            <div className="surface-body" style={{ paddingTop: 6, paddingBottom: 10 }}>
+              {detail.checkpoints.length === 0 ? (
+                <div className="empty-hint">该实验暂未声明检查点</div>
+              ) : (
+                detail.checkpoints.map((c, idx) => (
+                  <div className="checkpoint-row" key={c.id}>
+                    <span className="checkpoint-idx">{String(idx + 1).padStart(2, '0')}</span>
+                    <span style={{ flex: 1, fontSize: 13.5 }}>{c.title}</span>
+                    {c.hasHint && (
+                      <span className="pill">
+                        <QuestionCircleOutlined /> 提供提示
+                      </span>
+                    )}
+                    <span className="pill primary" style={{ minWidth: 46, justifyContent: 'center' }}>
+                      {totalWeight > 0 ? `${Math.round((c.weight / totalWeight) * 100)}%` : '—'}
+                    </span>
+                  </div>
+                ))
+              )}
+              <p className="muted" style={{ margin: '10px 0 0', fontSize: 12, lineHeight: 1.6 }}>
+                完成度 = 100 × Σ(权重 × 提示系数 × 是否达成) / 总权重；查看提示后该检查点的提示系数降为 0.5，且不可撤销。
+              </p>
+            </div>
+          </section>
+        </div>
+
+        <aside className="side-sticky">
+          <section className="surface">
+            <div className="surface-body">
+              <div className="meta-list">
+                <div className="meta-row">
+                  <span className="k">
+                    <DatabaseOutlined /> 数据库引擎
+                  </span>
+                  <span className="v">{engineText(detail.dbEngine)}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">
+                    <NodeIndexOutlined /> 拓扑
+                  </span>
+                  <span className="v">{TOPOLOGY_LABEL[detail.topology] ?? detail.topology}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">
+                    <ClockCircleOutlined /> 预计用时
+                  </span>
+                  <span className="v">{detail.estimatedMinutes} 分钟</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">我的状态</span>
+                  <span className="v">
+                    {detail.my.state === 'completed'
+                      ? '已完成 100%'
+                      : detail.my.state === 'in_progress'
+                        ? `进行中 ${detail.my.completion}%`
+                        : '未开始'}
+                  </span>
+                </div>
+              </div>
+              <Button
+                type="primary"
+                size="large"
+                block
+                icon={<PlayCircleOutlined />}
+                loading={starting}
+                onClick={start}
+                style={{ marginTop: 20 }}
+              >
+                {detail.my.state === 'in_progress' ? '开始新的尝试' : '开始实验'}
+              </Button>
+              <p className="muted" style={{ margin: '12px 0 0', fontSize: 12, lineHeight: 1.6 }}>
+                开始后将为您创建独立的沙箱环境，整个过程约需 10–60 秒。
+              </p>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
   );
 }

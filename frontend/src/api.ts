@@ -205,3 +205,6 @@ export const statusText: Record<string, string> = {
 };
 
 export const difficultyText = (d: number) => ['', '入门', '进阶', '中级', '高级', '专家'][d] ?? String(d);
+
+export const engineText = (e: string): string =>
+  e === 'both' ? 'MySQL / PostgreSQL' : e === 'mysql' ? 'MySQL' : e === 'postgresql' ? 'PostgreSQL' : e;

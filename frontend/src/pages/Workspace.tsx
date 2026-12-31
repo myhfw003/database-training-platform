@@ -5,7 +5,7 @@ import {
   Alert, App, Button, Card, Descriptions, List, Select, Space, Spin, Table, Tabs, Tag, Typography,
 } from 'antd';
 import {
-  api, auth, postJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
+  api, auth, engineText, postJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
 } from '../api';
 import CompletionRing from '../components/CompletionRing';
 import SqlEditor from '../components/SqlEditor';
@@ -317,18 +317,16 @@ export default function WorkspacePage() {
   );
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card size="small">
-        <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
-          <Space wrap>
-            <Typography.Title level={5} style={{ margin: 0 }}>
-              {attempt.task?.title ?? `尝试 #${attempt.id}`}
-            </Typography.Title>
+    <div style={{ display: 'grid', gap: 16 }}>
+      <section className="surface ws-header">
+        <div className="ws-top">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h1 className="ws-title">{attempt.task?.title ?? `尝试 #${attempt.id}`}</h1>
             {statusTag}
-            {attempt.task?.scenario && <Tag>{attempt.task.scenario.name}</Tag>}
+            {attempt.task?.scenario && <Tag style={{ marginInlineEnd: 0 }}>{attempt.task.scenario.name}</Tag>}
             {status === 'queued' && attempt.queuePosition && <Tag color="blue">排队第 {attempt.queuePosition} 位</Tag>}
             {attempt.endReason && <Tag>{attempt.endReason}</Tag>}
-          </Space>
+          </div>
           <Space>
             <Button onClick={refresh}>刷新</Button>
             {canEnd && (
@@ -337,26 +335,37 @@ export default function WorkspacePage() {
               </Button>
             )}
           </Space>
-        </Space>
-        <Space style={{ marginTop: 12, width: '100%' }} size={24} wrap>
+        </div>
+        <div className="ws-stats">
           <CompletionRing percent={completionValue} completed={status === 'completed'} dropped={Boolean(dropNotice)} />
-          <Descriptions size="small" column={2}>
-            <Descriptions.Item label="引擎">{attempt.task?.dbEngine}</Descriptions.Item>
-            <Descriptions.Item label="拓扑">{attempt.task?.topology}</Descriptions.Item>
-            <Descriptions.Item label="剩余时间">
-              <Tag color={remainMs <= 0 ? 'default' : deadlineSoon ? 'orange' : 'blue'}>{countdownText}</Tag>
-              {deadlineSoon && <Typography.Text type="warning">不足 10 分钟</Typography.Text>}
-            </Descriptions.Item>
-            <Descriptions.Item label="截止时间">{new Date(attempt.deadlineAt).toLocaleString()}</Descriptions.Item>
-            <Descriptions.Item label="沙箱容器" span={2}>
+          <div className="ws-stat">
+            <div className="k">剩余时间</div>
+            <div className={`ws-timer${deadlineSoon ? ' soon' : ''}`}>{countdownText}</div>
+            {deadlineSoon && <div style={{ fontSize: 11.5, color: 'var(--warning)' }}>不足 10 分钟</div>}
+          </div>
+          <div className="ws-stat">
+            <div className="k">数据库引擎</div>
+            <div className="v">{engineText(attempt.task?.dbEngine ?? '')}</div>
+          </div>
+          <div className="ws-stat">
+            <div className="k">拓扑</div>
+            <div className="v">{attempt.task?.topology}</div>
+          </div>
+          <div className="ws-stat">
+            <div className="k">截止时间</div>
+            <div className="v">{new Date(attempt.deadlineAt).toLocaleString()}</div>
+          </div>
+          <div className="ws-stat">
+            <div className="k">沙箱容器</div>
+            <div className="v">
               {attempt.containers.length === 0 ? '—' : attempt.containers.map((c) => `${c.role}:${c.state}`).join('，')}
-            </Descriptions.Item>
-          </Descriptions>
-        </Space>
-        {dropNotice && <Alert style={{ marginTop: 10 }} type="warning" showIcon message={dropNotice} />}
-      </Card>
+            </div>
+          </div>
+        </div>
+        {dropNotice && <Alert style={{ marginTop: 12 }} type="warning" showIcon message={dropNotice} />}
+      </section>
 
-      <Card size="small">
+      <section className="surface" style={{ padding: '4px 20px 20px' }}>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
@@ -625,16 +634,19 @@ export default function WorkspacePage() {
             },
           ]}
         />
-      </Card>
+      </section>
 
       {status === 'completed' && (
-        <Card size="small">
-          <Space>
-            <Tag color="success">实验已完成 100%</Tag>
+        <section className="surface">
+          <div className="surface-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <Space>
+              <Tag color="success" style={{ marginInlineEnd: 0 }}>实验已完成 100%</Tag>
+              <span className="muted" style={{ fontSize: 13 }}>完成度已达标，可查看完成记录或返回场景广场继续练习。</span>
+            </Space>
             <Button onClick={() => navigate(`/workspace/${attemptId}/record`)}>查看完成记录</Button>
-          </Space>
-        </Card>
+          </div>
+        </section>
       )}
-    </Space>
+    </div>
   );
 }

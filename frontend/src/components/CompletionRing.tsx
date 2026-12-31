@@ -16,7 +16,7 @@ export default function CompletionRing({
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - value / 100);
-  const color = completed ? '#52c41a' : dropped ? '#faad14' : value >= 100 ? '#52c41a' : '#4c8dff';
+  const color = completed ? '#52c41a' : dropped ? '#faad14' : value >= 100 ? '#52c41a' : '#5CE1E6';
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
       <div style={{ position: 'relative', width: size, height: size }} aria-label={`完成度 ${value}%`}>

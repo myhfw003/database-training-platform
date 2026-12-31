@@ -73,6 +73,7 @@ services:
       QuickLogin__AdminUsername: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
       QuickLogin__DemoUsername: ${QUICK_LOGIN_DEMO_USERNAME:-demo}
       QuickLogin__DemoPassword: ${QUICK_LOGIN_DEMO_PASSWORD:-Demo12345}
+      QuickLogin__TestUsernames: ${QUICK_LOGIN_TEST_USERNAMES:-demo,teacher,student1,student2}
     volumes:
       - /data/dtp:/data/dtp
       - ./whitelist.txt:/app/config/whitelist.txt:ro

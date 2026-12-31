@@ -9,6 +9,37 @@ import editorWorker from 'monaco-editor/editor/editor.worker?worker';
 };
 loader.config({ monaco });
 
+// 与平台浅青色主色调一致的 SQL 编辑器主题
+monaco.editor.defineTheme('dtp-teal', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [
+    { token: 'comment', foreground: '5E8C8F', fontStyle: 'italic' },
+    { token: 'keyword', foreground: '5CE1E6' },
+    { token: 'string', foreground: 'A5E8C5' },
+    { token: 'number', foreground: 'F2B84B' },
+    { token: 'operator', foreground: '9EC5CE' },
+    { token: 'type', foreground: '8FD3E0' },
+    { token: 'delimiter', foreground: '9EC5CE' },
+  ],
+  colors: {
+    'editor.background': '#081A20',
+    'editor.foreground': '#D8F4F6',
+    'editorLineNumber.foreground': '#4F7A82',
+    'editorLineNumber.activeForeground': '#9EC5CE',
+    'editor.lineHighlightBackground': '#0E2A32',
+    'editor.selectionBackground': '#1B5C66',
+    'editorCursor.foreground': '#5CE1E6',
+    'editorWidget.background': '#0B2129',
+    'editorSuggestWidget.background': '#0B2129',
+    'editorSuggestWidget.selectedBackground': '#123B45',
+    'input.background': '#0B2129',
+    'dropdown.background': '#0B2129',
+    'scrollbarSlider.background': '#1B455180',
+    'scrollbarSlider.hoverBackground': '#2A6270',
+  },
+});
+
 export default function SqlEditor({
   value,
   onChange,
@@ -34,7 +65,7 @@ export default function SqlEditor({
       <Editor
         height={height}
         language="sql"
-        theme="vs-dark"
+        theme="dtp-teal"
         value={value}
         onChange={(v) => onChange(v ?? '')}
         onMount={onMount}

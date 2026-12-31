@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, App, Button, Card, Col, Descriptions, Form, Input, InputNumber, List, Modal, Popconfirm,
-  Progress, Row, Space, Statistic, Switch, Table, Tag,
+  Alert, App, Button, Form, Input, InputNumber, List, Modal, Popconfirm, Progress, Space, Switch, Table, Tag,
 } from 'antd';
 import { api, postJson, putJson } from '../api';
+import PageHeader from '../components/PageHeader';
 
 // ---------- A1 用户管理 ----------
 
@@ -69,53 +69,59 @@ export function AdminUsersPage() {
   };
 
   return (
-    <Card
-      title="用户管理"
-      extra={
-        <Space>
-          <Input.Search
-            allowClear
-            placeholder="搜索用户名或姓名"
-            onSearch={(v) => {
-              setPage(1);
-              setQuery(v);
-            }}
-            style={{ width: 240 }}
-          />
-          <Button onClick={() => load()}>刷新</Button>
-        </Space>
-      }
-    >
-      <Table<AdminUserRow>
-        rowKey="id"
-        loading={loading}
-        dataSource={rows}
-        pagination={{ current: page, pageSize: 20, total, onChange: setPage }}
-        columns={[
-          { title: 'ID', dataIndex: 'id', width: 80 },
-          { title: '用户名', dataIndex: 'username' },
-          { title: '姓名', dataIndex: 'displayName' },
-          { title: '角色', width: 100, render: (_, r) => (r.isAdmin ? <Tag color="blue">管理员</Tag> : <Tag>用户</Tag>) },
-          { title: '状态', width: 100, render: (_, r) => (r.disabled ? <Tag color="red">已禁用</Tag> : <Tag color="green">正常</Tag>) },
-          { title: '注册时间', width: 190, render: (_, r) => new Date(r.createdAt).toLocaleString() },
-          {
-            title: '操作',
-            width: 200,
-            render: (_, r) => (
-              <Space>
-                <Popconfirm
-                  title={r.disabled ? '启用该用户？' : '禁用该用户？'}
-                  description={r.disabled ? undefined : '禁用后该用户所有登录令牌立即失效'}
-                  onConfirm={() => toggle(r)}
-                >
-                  <Button size="small" danger={!r.disabled}>{r.disabled ? '启用' : '禁用'}</Button>
-                </Popconfirm>
-                <Button size="small" onClick={() => setResetTarget(r)}>重置密码</Button>
-              </Space>
-            ),
-          },
-        ]}
+    <div>
+      <PageHeader
+        title="用户管理"
+        subtitle="查看平台用户、禁用异常账号或重置密码。"
+        extra={
+          <Space>
+            <Input.Search
+              allowClear
+              placeholder="搜索用户名或姓名"
+              onSearch={(v) => {
+                setPage(1);
+                setQuery(v);
+              }}
+              style={{ width: 240 }}
+            />
+            <Button onClick={() => load()}>刷新</Button>
+          </Space>
+        }
       />
+
+      <section className="surface">
+        <Table<AdminUserRow>
+          rowKey="id"
+          loading={loading}
+          dataSource={rows}
+          pagination={{ current: page, pageSize: 20, total, onChange: setPage }}
+          columns={[
+            { title: 'ID', dataIndex: 'id', width: 80, render: (v: number) => <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{v}</span> },
+            { title: '用户名', dataIndex: 'username' },
+            { title: '姓名', dataIndex: 'displayName' },
+            { title: '角色', width: 100, render: (_, r) => (r.isAdmin ? <Tag color="cyan">管理员</Tag> : <Tag>用户</Tag>) },
+            { title: '状态', width: 100, render: (_, r) => (r.disabled ? <Tag color="red">已禁用</Tag> : <Tag color="green">正常</Tag>) },
+            { title: '注册时间', width: 180, render: (_, r) => <span className="muted">{new Date(r.createdAt).toLocaleString()}</span> },
+            {
+              title: '操作',
+              width: 190,
+              render: (_, r) => (
+                <Space>
+                  <Popconfirm
+                    title={r.disabled ? '启用该用户？' : '禁用该用户？'}
+                    description={r.disabled ? undefined : '禁用后该用户所有登录令牌立即失效'}
+                    onConfirm={() => toggle(r)}
+                  >
+                    <Button size="small" danger={!r.disabled}>{r.disabled ? '启用' : '禁用'}</Button>
+                  </Popconfirm>
+                  <Button size="small" onClick={() => setResetTarget(r)}>重置密码</Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </section>
+
       <Modal
         open={resetTarget !== null}
         title={`重置 ${resetTarget?.username ?? ''} 的密码`}
@@ -133,7 +139,7 @@ export function AdminUsersPage() {
         />
         <Alert style={{ marginTop: 12 }} type="warning" showIcon message="重置后该用户需用新密码重新登录" />
       </Modal>
-    </Card>
+    </div>
   );
 }
 
@@ -194,36 +200,67 @@ export function AdminSettingsPage() {
     });
   };
 
-  if (!settings) return <Card loading title="平台配置" />;
+  if (!settings) {
+    return (
+      <div>
+        <PageHeader title="平台配置" subtitle="调整 Worker 并发、终态保留期与任务包审核策略。" />
+        <div className="surface empty-hint">加载中…</div>
+      </div>
+    );
+  }
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card title="平台配置" extra={<Button onClick={() => load()}>刷新</Button>}>
-        <Form layout="vertical" style={{ maxWidth: 560 }}>
-          <Form.Item label="customCheck 开关" extra="需同时由实验包 limits.allowCustomCheck 声明；修改后需重启 Worker 立即生效">
-            <Switch checked={allowCustomCheck} onChange={setAllowCustomCheck} />
-          </Form.Item>
-          <Form.Item label="Worker 并发上限（每 Worker 同时 Provisioning）">
-            <InputNumber min={1} max={20} value={workerConcurrency} onChange={(v) => setWorkerConcurrency(v ?? 5)} />
-          </Form.Item>
-          <Form.Item label="终态保留期（分钟）">
-            <InputNumber min={5} max={1440} value={retentionMinutes} onChange={(v) => setRetentionMinutes(v ?? 180)} />
-          </Form.Item>
-          <Form.Item label="上传任务包需管理员审核" extra="开启后，用户上传的版本须先通过试运行（100%）并由管理员在“实验包列表”中审核通过，作者才能发布">
-            <Switch checked={packageReviewRequired} onChange={setPackageReviewRequired} />
-          </Form.Item>
-          <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
-        </Form>
-      </Card>
-      <Card title="镜像白名单（只读）" extra={<Tag>修改需编辑 deploy/whitelist.txt 并重启 API</Tag>}>
-        <List
-          size="small"
-          dataSource={settings.imageWhitelist}
-          renderItem={(item) => <List.Item><code>{item}</code></List.Item>}
-          locale={{ emptyText: '白名单为空' }}
-        />
-      </Card>
-    </Space>
+    <div>
+      <PageHeader
+        title="平台配置"
+        subtitle="调整 Worker 并发、终态保留期与任务包审核策略；修改后部分项需重启 Worker 生效。"
+        extra={<Button onClick={() => load()}>刷新</Button>}
+      />
+
+      <div className="detail-grid">
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">运行参数</h2>
+          </div>
+          <div className="surface-body">
+            <Form layout="vertical" style={{ maxWidth: 520 }}>
+              <Form.Item label="customCheck 开关" extra="需同时由实验包 limits.allowCustomCheck 声明；修改后需重启 Worker 立即生效">
+                <Switch checked={allowCustomCheck} onChange={setAllowCustomCheck} />
+              </Form.Item>
+              <Form.Item label="Worker 并发上限（每 Worker 同时 Provisioning）">
+                <InputNumber min={1} max={20} value={workerConcurrency} onChange={(v) => setWorkerConcurrency(v ?? 5)} />
+              </Form.Item>
+              <Form.Item label="终态保留期（分钟）">
+                <InputNumber min={5} max={1440} value={retentionMinutes} onChange={(v) => setRetentionMinutes(v ?? 180)} />
+              </Form.Item>
+              <Form.Item label="上传任务包需管理员审核" extra="开启后，用户上传的版本须先通过试运行（100%）并由管理员在“实验包列表”中审核通过，作者才能发布">
+                <Switch checked={packageReviewRequired} onChange={setPackageReviewRequired} />
+              </Form.Item>
+              <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
+            </Form>
+          </div>
+        </section>
+
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">镜像白名单（只读）</h2>
+            <Tag style={{ marginInlineEnd: 0 }}>编辑 deploy/whitelist.txt 并重启 API</Tag>
+          </div>
+          <div className="surface-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
+            <List
+              size="small"
+              dataSource={settings.imageWhitelist}
+              renderItem={(item) => (
+                <List.Item>
+                  <code style={{ fontSize: 12, color: 'var(--text-2)' }}>{item}</code>
+                </List.Item>
+              )}
+              locale={{ emptyText: '白名单为空' }}
+            />
+          </div>
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -268,46 +305,70 @@ export function AdminStatusPage() {
   const textOf = (s: string) => (s === 'healthy' ? '正常' : s === 'degraded' ? '降级' : '异常');
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card
+    <div>
+      <PageHeader
         title="系统状态"
-        loading={loading && !data}
+        subtitle="平台各组件健康状况与资源占用，每 15 秒自动刷新。"
         extra={<Button onClick={() => load()}>立即刷新</Button>}
-      >
-        {data && (
-          <>
-            <Descriptions column={2} style={{ marginBottom: 16 }}>
-              <Descriptions.Item label="整体状态">
-                <Tag color={colorOf(data.status)}>{textOf(data.status)}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="检查时间">{new Date(data.metrics.checkedAt).toLocaleString()}</Descriptions.Item>
+      />
+
+      {loading && !data ? (
+        <div className="surface empty-hint">加载中…</div>
+      ) : data ? (
+        <div style={{ display: 'grid', gap: 18 }}>
+          <div className="stat-row">
+            <div className="stat-tile">
+              <div className="stat-label">整体状态</div>
+              <div className="stat-value" style={{ fontSize: 18, color: data.status === 'healthy' ? 'var(--success)' : data.status === 'degraded' ? 'var(--warning)' : 'var(--danger)' }}>
+                {textOf(data.status)}
+              </div>
+              <div className="stat-extra">{new Date(data.metrics.checkedAt).toLocaleString()}</div>
+            </div>
+            <div className="stat-tile">
+              <div className="stat-label">队列长度</div>
+              <div className="stat-value">{data.metrics.queueLength}</div>
+            </div>
+            <div className="stat-tile">
+              <div className="stat-label">活跃尝试</div>
+              <div className="stat-value" style={{ color: 'var(--primary)' }}>{data.metrics.activeAttempts}</div>
+            </div>
+            <div className="stat-tile">
+              <div className="stat-label">活跃容器</div>
+              <div className="stat-value">{data.metrics.activeContainers}</div>
+            </div>
+            <div className="stat-tile">
+              <div className="stat-label">磁盘使用率</div>
+              <div className="stat-value">{data.metrics.diskUsedPercent}%</div>
+              <Progress
+                percent={data.metrics.diskUsedPercent}
+                status={data.metrics.diskUsedPercent >= 95 ? 'exception' : 'normal'}
+                showInfo={false}
+                strokeColor={data.metrics.diskUsedPercent >= 85 ? '#F2B84B' : '#5CE1E6'}
+                size="small"
+              />
+              <div className="stat-extra">
+                剩余 {Math.round((data.metrics.diskFreeBytes / 1024 / 1024 / 1024) * 10) / 10} GiB
+              </div>
+            </div>
+          </div>
+
+          <section className="surface">
+            <div className="surface-head">
+              <h2 className="surface-title">组件健康</h2>
+            </div>
+            <div className="surface-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
               {data.components.map((c) => (
-                <Descriptions.Item key={c.name} label={c.name}>
-                  <Tag color={colorOf(c.status)}>{textOf(c.status)}</Tag>
-                  {c.detail ? <span style={{ color: '#888' }}>{c.detail}</span> : null}
-                </Descriptions.Item>
+                <div className="checkpoint-row" key={c.name}>
+                  <span style={{ flex: 1, fontSize: 13.5 }}>{c.name}</span>
+                  {c.detail && <span className="muted" style={{ fontSize: 12 }}>{c.detail}</span>}
+                  <Tag color={colorOf(c.status)} style={{ marginInlineEnd: 0 }}>{textOf(c.status)}</Tag>
+                </div>
               ))}
-            </Descriptions>
-            <Row gutter={16}>
-              <Col span={6}><Statistic title="队列长度" value={data.metrics.queueLength} /></Col>
-              <Col span={6}><Statistic title="活跃尝试" value={data.metrics.activeAttempts} /></Col>
-              <Col span={6}><Statistic title="活跃容器" value={data.metrics.activeContainers} /></Col>
-              <Col span={6}>
-                <Statistic title="磁盘使用率" value={data.metrics.diskUsedPercent} suffix="%" />
-                <Progress
-                  percent={data.metrics.diskUsedPercent}
-                  status={data.metrics.diskUsedPercent >= 95 ? 'exception' : 'normal'}
-                  showInfo={false}
-                />
-                <span style={{ color: '#888' }}>
-                  剩余 {Math.round(data.metrics.diskFreeBytes / 1024 / 1024 / 1024 * 10) / 10} GiB
-                </span>
-              </Col>
-            </Row>
-          </>
-        )}
-      </Card>
-    </Space>
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -401,73 +462,107 @@ export function AdminLabsPage() {
   );
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card title="全平台统计" loading={loading && !stats} extra={<Button onClick={() => load()}>刷新</Button>}>
+    <div>
+      <PageHeader
+        title="实验包"
+        subtitle="全平台统计、实验包版本审核与上下线管理。"
+        extra={<Button onClick={() => load()}>刷新</Button>}
+      />
+
+      <div style={{ display: 'grid', gap: 18 }}>
         {stats && (
           <>
-            <Row gutter={16} style={{ marginBottom: 16 }}>
-              <Col span={4}><Statistic title="用户总数" value={stats.users.total} /></Col>
-              <Col span={4}><Statistic title="已禁用" value={stats.users.disabled} /></Col>
-              <Col span={4}><Statistic title="管理员" value={stats.users.admin} /></Col>
-              <Col span={4}><Statistic title="实验总数" value={stats.tasks} /></Col>
-              <Col span={4}><Statistic title="已发布版本" value={stats.packagesByState.published ?? 0} /></Col>
-              <Col span={4}><Statistic title="完成平均完成度" value={stats.avgCompletionOfCompleted} suffix="%" /></Col>
-            </Row>
-            <Descriptions column={2}>
-              <Descriptions.Item label="尝试状态分布">
-                <Space wrap>
-                  {Object.entries(stats.attemptsByStatus).map(([k, v]) => (
-                    <Tag key={k}>{k}：{v}</Tag>
-                  ))}
-                </Space>
-              </Descriptions.Item>
-              <Descriptions.Item label="各场景完成次数">
-                <Space wrap>
-                  {stats.completedByScenario.map((s) => (
-                    <Tag key={s.scenario}>{s.name}：{s.completed}</Tag>
-                  ))}
-                </Space>
-              </Descriptions.Item>
-            </Descriptions>
+            <div className="stat-row">
+              <div className="stat-tile">
+                <div className="stat-label">用户总数</div>
+                <div className="stat-value">{stats.users.total}</div>
+                <div className="stat-extra">已禁用 {stats.users.disabled} · 管理员 {stats.users.admin}</div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">实验总数</div>
+                <div className="stat-value">{stats.tasks}</div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">已发布版本</div>
+                <div className="stat-value primary">{stats.packagesByState.published ?? 0}</div>
+              </div>
+              <div className="stat-tile">
+                <div className="stat-label">完成平均完成度</div>
+                <div className="stat-value">{stats.avgCompletionOfCompleted}%</div>
+              </div>
+            </div>
+
+            <section className="surface">
+              <div className="surface-head">
+                <h2 className="surface-title">分布概览</h2>
+              </div>
+              <div className="surface-body" style={{ display: 'grid', gap: 12 }}>
+                <div>
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>尝试状态分布</div>
+                  <Space wrap size={6}>
+                    {Object.entries(stats.attemptsByStatus).map(([k, v]) => (
+                      <span key={k} className="pill">
+                        {k} <b style={{ color: 'var(--text)' }}>{v}</b>
+                      </span>
+                    ))}
+                  </Space>
+                </div>
+                <div>
+                  <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>各场景完成次数</div>
+                  <Space wrap size={6}>
+                    {stats.completedByScenario.map((s) => (
+                      <span key={s.scenario} className="pill">
+                        {s.name} <b style={{ color: 'var(--text)' }}>{s.completed}</b>
+                      </span>
+                    ))}
+                  </Space>
+                </div>
+              </div>
+            </section>
           </>
         )}
-      </Card>
 
-      <Card title="实验包列表">
-        <Table
-          rowKey={(r) => `${r.slug}@${r.version}`}
-          loading={loading}
-          dataSource={versionRows}
-          pagination={false}
-          columns={[
-            { title: '实验 slug', dataIndex: 'slug', width: 180 },
-            { title: '标题', dataIndex: 'title' },
-            { title: '版本', dataIndex: 'version', width: 90 },
-            { title: '场景', dataIndex: 'scenarioName', width: 120 },
-            { title: '状态', width: 100, render: (_, r) => <Tag color={pkgStateColor[r.state]}>{pkgStateText[r.state] ?? r.state}</Tag> },
-            {
-              title: '审核',
-              width: 100,
-              render: (_, r) =>
-                r.reviewedAt ? (
-                  <Tag color="success">已审核</Tag>
-                ) : r.state === 'trial' && r.trialPassedAt && r.reviewRequired ? (
-                  <Button size="small" type="primary" onClick={() => approve(r.slug, r.version)}>审核通过</Button>
-                ) : (
-                  <span style={{ color: '#999' }}>—</span>
-                ),
-            },
-            {
-              title: '操作',
-              width: 120,
-              render: (_, r) =>
-                r.state === 'published' ? (
-                  <Button size="small" danger onClick={() => unpublish(r.slug, r.version)}>下线</Button>
-                ) : null,
-            },
-          ]}
-        />
-      </Card>
-    </Space>
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">
+              实验包列表 <span className="section-count">{versionRows.length} 个版本</span>
+            </h2>
+          </div>
+          <Table
+            rowKey={(r) => `${r.slug}@${r.version}`}
+            loading={loading}
+            dataSource={versionRows}
+            pagination={false}
+            columns={[
+              { title: '实验 slug', dataIndex: 'slug', width: 180, render: (v: string) => <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{v}</span> },
+              { title: '标题', dataIndex: 'title' },
+              { title: '版本', dataIndex: 'version', width: 80 },
+              { title: '场景', dataIndex: 'scenarioName', width: 110, render: (v: string) => <span className="muted">{v}</span> },
+              { title: '状态', width: 100, render: (_, r) => <Tag color={pkgStateColor[r.state]}>{pkgStateText[r.state] ?? r.state}</Tag> },
+              {
+                title: '审核',
+                width: 110,
+                render: (_, r) =>
+                  r.reviewedAt ? (
+                    <Tag color="success">已审核</Tag>
+                  ) : r.state === 'trial' && r.trialPassedAt && r.reviewRequired ? (
+                    <Button size="small" type="primary" onClick={() => approve(r.slug, r.version)}>审核通过</Button>
+                  ) : (
+                    <span className="muted">—</span>
+                  ),
+              },
+              {
+                title: '操作',
+                width: 110,
+                render: (_, r) =>
+                  r.state === 'published' ? (
+                    <Button size="small" danger onClick={() => unpublish(r.slug, r.version)}>下线</Button>
+                  ) : null,
+              },
+            ]}
+          />
+        </section>
+      </div>
+    </div>
   );
 }

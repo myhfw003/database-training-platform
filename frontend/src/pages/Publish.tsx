@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Card, Col, Descriptions, Form, List, Progress, Row, Select, Space, Statistic, Table, Tag, Upload } from 'antd';
+import { Alert, App, Button, Form, Progress, Select, Space, Table, Tag, Upload } from 'antd';
 import { InboxOutlined } from '@ant-design/icons';
 import { api, postJson, type Scenario } from '../api';
+import PageHeader from '../components/PageHeader';
 
 type TrialInfo = { attemptId: number; status: string; completion: number; updatedAt: string } | null;
 type VersionRow = {
@@ -126,132 +127,173 @@ export default function PublishPage() {
   const rows = packages.flatMap((p) => p.versions.map((v) => ({ ...v, slug: p.slug, scenarioName: p.scenario?.name ?? '' })));
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      <Card title="上传实验包">
-        <Form layout="inline" style={{ marginBottom: 16 }}>
-          <Form.Item label="所属场景" required>
-            <Select
-              style={{ width: 240 }}
-              placeholder="选择场景"
-              value={scenario}
-              onChange={setScenario}
-              options={scenarios.map((s) => ({ value: s.slug, label: s.name }))}
-            />
-          </Form.Item>
-        </Form>
-        <Upload.Dragger
-          accept=".zip"
-          multiple={false}
-          showUploadList={false}
-          disabled={uploading}
-          beforeUpload={(file) => {
-            void uploadZip(file as unknown as File);
-            return false;
-          }}
-        >
-          <p className="ant-upload-drag-icon">
-            <InboxOutlined />
-          </p>
-          <p className="ant-upload-text">点击或拖拽 task.yaml 所在的 zip 实验包到此处</p>
-          <p className="ant-upload-hint">上传后立即执行结构化与静态检查；通过后进入试运行状态</p>
-        </Upload.Dragger>
-        {lastResult && (
-          <Alert
-            style={{ marginTop: 16 }}
-            type={lastResult.ok ? 'success' : 'error'}
-            showIcon
-            message={lastResult.text}
-            description={lastResult.errors?.length ? <ul>{lastResult.errors.map((x, i) => <li key={i}>{x}</li>)}</ul> : undefined}
-          />
-        )}
-      </Card>
+    <div>
+      <PageHeader
+        title="发布实验包"
+        subtitle="上传 zip 实验包后自动执行静态检查；通过试运行（完成度 100%）并经管理员审核后可发布。"
+        extra={<Button onClick={() => reload()}>刷新</Button>}
+      />
 
-      <Card title="我的实验包" extra={<Button onClick={() => reload()}>刷新</Button>}>
-        <Table
-          rowKey={(r) => `${r.slug}@${r.version}`}
-          loading={loading}
-          dataSource={rows}
-          pagination={false}
-          columns={[
-            { title: '实验 slug', dataIndex: 'slug', width: 180 },
-            { title: '标题', dataIndex: 'title' },
-            { title: '版本', dataIndex: 'version', width: 90 },
-            { title: '场景', dataIndex: 'scenarioName', width: 120 },
-            { title: '状态', width: 100, render: (_, r) => <Tag color={stateColor[r.state]}>{stateText[r.state] ?? r.state}</Tag> },
-            {
-              title: '试运行',
-              width: 220,
-              render: (_, r) =>
-                r.trial ? (
-                  <Space>
-                    <Tag>{r.trial.status}</Tag>
-                    <Progress percent={Number(r.trial.completion)} size="small" style={{ width: 100 }} />
-                  </Space>
-                ) : (
-                  <span style={{ color: '#999' }}>未运行</span>
-                ),
-            },
-            {
-              title: '操作',
-              width: 200,
-              render: (_, r) => (
-                <Space>
-                  <Button
-                    size="small"
-                    disabled={r.state !== 'trial' || busy !== null}
-                    loading={busy === `${r.slug}@${r.version}:trial`}
-                    onClick={() => startTrial(r.slug, r.version)}
-                  >
-                    试运行
-                  </Button>
-                  <Button
-                    size="small"
-                    type="primary"
-                    disabled={r.state !== 'trial' || !r.trialPassedAt || busy !== null}
-                    loading={busy === `${r.slug}@${r.version}:publish`}
-                    onClick={() => publish(r.slug, r.version)}
-                  >
-                    发布
-                  </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      </Card>
-
-      <Card title="实验统计">
-        {stats.length === 0 ? (
-          <span style={{ color: '#999' }}>暂无统计数据</span>
-        ) : (
-          stats.map((t) => (
-            <Card key={t.slug} type="inner" title={`${t.title}（${t.slug}）`} style={{ marginBottom: 16 }}>
-              <Row gutter={16} style={{ marginBottom: 12 }}>
-                <Col span={6}><Statistic title="尝试次数" value={t.attempts} /></Col>
-                <Col span={6}><Statistic title="完成次数" value={t.completed} /></Col>
-                <Col span={6}><Statistic title="完成人数" value={t.completedUsers} /></Col>
-                <Col span={6}><Statistic title="平均完成度" value={t.avgCompletion} suffix="%" /></Col>
-              </Row>
-              <List
-                size="small"
-                header={<span>各检查点达成率</span>}
-                dataSource={t.checkpoints}
-                renderItem={(c) => (
-                  <List.Item>
-                    <Descriptions size="small" column={3} style={{ width: '100%' }}>
-                      <Descriptions.Item label="检查点">{c.title}</Descriptions.Item>
-                      <Descriptions.Item label="权重">{c.weight}</Descriptions.Item>
-                      <Descriptions.Item label="达成率">
-                        {c.attempts > 0 ? `${Math.round(c.rate * 100)}%（${c.met}/${c.attempts}）` : '—'}
-                      </Descriptions.Item>
-                    </Descriptions>
-                  </List.Item>
-                )}
+      <div style={{ display: 'grid', gap: 18 }}>
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">上传实验包</h2>
+          </div>
+          <div className="surface-body">
+            <Form layout="inline" style={{ marginBottom: 16 }}>
+              <Form.Item label="所属场景" required>
+                <Select
+                  style={{ width: 220 }}
+                  placeholder="选择场景"
+                  value={scenario}
+                  onChange={setScenario}
+                  options={scenarios.map((s) => ({ value: s.slug, label: s.name }))}
+                />
+              </Form.Item>
+            </Form>
+            <Upload.Dragger
+              accept=".zip"
+              multiple={false}
+              showUploadList={false}
+              disabled={uploading}
+              beforeUpload={(file) => {
+                void uploadZip(file as unknown as File);
+                return false;
+              }}
+            >
+              <p className="ant-upload-drag-icon">
+                <InboxOutlined />
+              </p>
+              <p className="ant-upload-text">点击或拖拽 task.yaml 所在的 zip 实验包到此处</p>
+              <p className="ant-upload-hint">上传后立即执行结构化与静态检查；通过后进入试运行状态</p>
+            </Upload.Dragger>
+            {lastResult && (
+              <Alert
+                style={{ marginTop: 16 }}
+                type={lastResult.ok ? 'success' : 'error'}
+                showIcon
+                message={lastResult.text}
+                description={lastResult.errors?.length ? <ul>{lastResult.errors.map((x, i) => <li key={i}>{x}</li>)}</ul> : undefined}
               />
-            </Card>
-          ))
-        )}
-      </Card>
-    </Space>
+            )}
+          </div>
+        </section>
+
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">
+              我的实验包 <span className="section-count">{rows.length} 个版本</span>
+            </h2>
+          </div>
+          <Table
+            rowKey={(r) => `${r.slug}@${r.version}`}
+            loading={loading}
+            dataSource={rows}
+            pagination={false}
+            columns={[
+              { title: '实验 slug', dataIndex: 'slug', width: 180, render: (v: string) => <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{v}</span> },
+              { title: '标题', dataIndex: 'title' },
+              { title: '版本', dataIndex: 'version', width: 80 },
+              { title: '场景', dataIndex: 'scenarioName', width: 110, render: (v: string) => <span className="muted">{v}</span> },
+              { title: '状态', width: 100, render: (_, r) => <Tag color={stateColor[r.state]}>{stateText[r.state] ?? r.state}</Tag> },
+              {
+                title: '试运行',
+                width: 220,
+                render: (_, r) =>
+                  r.trial ? (
+                    <Space>
+                      <Tag>{r.trial.status}</Tag>
+                      <Progress percent={Number(r.trial.completion)} size="small" style={{ width: 100 }} strokeColor="#5CE1E6" />
+                    </Space>
+                  ) : (
+                    <span className="muted">未运行</span>
+                  ),
+              },
+              {
+                title: '操作',
+                width: 190,
+                render: (_, r) => (
+                  <Space>
+                    <Button
+                      size="small"
+                      disabled={r.state !== 'trial' || busy !== null}
+                      loading={busy === `${r.slug}@${r.version}:trial`}
+                      onClick={() => startTrial(r.slug, r.version)}
+                    >
+                      试运行
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={r.state !== 'trial' || !r.trialPassedAt || busy !== null}
+                      loading={busy === `${r.slug}@${r.version}:publish`}
+                      onClick={() => publish(r.slug, r.version)}
+                    >
+                      发布
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        </section>
+
+        <section className="surface">
+          <div className="surface-head">
+            <h2 className="surface-title">
+              实验统计 <span className="section-count">{stats.length} 个实验</span>
+            </h2>
+          </div>
+          <div className="surface-body">
+            {stats.length === 0 ? (
+              <div className="empty-hint">暂无统计数据</div>
+            ) : (
+              <div style={{ display: 'grid', gap: 14 }}>
+                {stats.map((t) => (
+                  <div key={t.slug} className="surface" style={{ background: 'var(--surface-2)' }}>
+                    <div className="surface-head" style={{ padding: '12px 16px' }}>
+                      <h3 className="surface-title" style={{ fontSize: 13.5 }}>
+                        {t.title} <span className="section-count">{t.slug}</span>
+                      </h3>
+                    </div>
+                    <div className="surface-body" style={{ padding: 16 }}>
+                      <div className="stat-row" style={{ marginBottom: 14 }}>
+                        <div className="stat-tile" style={{ background: 'transparent' }}>
+                          <div className="stat-label">尝试次数</div>
+                          <div className="stat-value">{t.attempts}</div>
+                        </div>
+                        <div className="stat-tile" style={{ background: 'transparent' }}>
+                          <div className="stat-label">完成次数</div>
+                          <div className="stat-value">{t.completed}</div>
+                        </div>
+                        <div className="stat-tile" style={{ background: 'transparent' }}>
+                          <div className="stat-label">完成人数</div>
+                          <div className="stat-value">{t.completedUsers}</div>
+                        </div>
+                        <div className="stat-tile" style={{ background: 'transparent' }}>
+                          <div className="stat-label">平均完成度</div>
+                          <div className="stat-value primary">{t.avgCompletion}%</div>
+                        </div>
+                      </div>
+                      {t.checkpoints.map((c) => (
+                        <div className="checkpoint-row" key={c.id} style={{ padding: '8px 0' }}>
+                          <span style={{ flex: 1, fontSize: 13 }}>{c.title}</span>
+                          <span className="muted" style={{ fontSize: 12 }}>
+                            权重 {c.weight}
+                          </span>
+                          <span className="pill" style={{ minWidth: 92, justifyContent: 'center' }}>
+                            {c.attempts > 0 ? `${Math.round(c.rate * 100)}%（${c.met}/${c.attempts}）` : '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
   );
 }

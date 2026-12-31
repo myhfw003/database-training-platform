@@ -1,8 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { Avatar, Button, Layout, Menu, Result, Space, Tag, Typography } from 'antd';
-import { LogoutOutlined, RocketOutlined } from '@ant-design/icons';
+import { BrowserRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Button, Drawer, Result } from 'antd';
+import {
+  AppstoreOutlined,
+  CloudUploadOutlined,
+  DashboardOutlined,
+  ExperimentOutlined,
+  HistoryOutlined,
+  LogoutOutlined,
+  MenuOutlined,
+  SettingOutlined,
+  TeamOutlined,
+} from '@ant-design/icons';
 import { api, auth, type UserDto } from './api';
+import BrandMark from './components/BrandMark';
 import LoginPage from './pages/Login';
 import HomePage from './pages/Home';
 import LabDetailPage from './pages/LabDetail';
@@ -16,17 +27,99 @@ type AuthCtx = { user: UserDto | null; setUser: (u: UserDto | null) => void };
 const AuthContext = createContext<AuthCtx>({ user: null, setUser: () => {} });
 export const useAuth = () => useContext(AuthContext);
 
+const NAV_ITEMS = [
+  { key: '/', label: '场景广场', icon: <AppstoreOutlined />, end: true },
+  { key: '/records', label: '我的记录', icon: <HistoryOutlined /> },
+  { key: '/publish', label: '发布实验包', icon: <CloudUploadOutlined /> },
+];
+
+const ADMIN_ITEMS = [
+  { key: '/admin/users', label: '用户管理', icon: <TeamOutlined /> },
+  { key: '/admin/settings', label: '平台配置', icon: <SettingOutlined /> },
+  { key: '/admin/status', label: '系统状态', icon: <DashboardOutlined /> },
+  { key: '/admin/labs', label: '实验包', icon: <ExperimentOutlined /> },
+];
+
+function NavLinks({ user, onNavigate }: { user: UserDto; onNavigate?: () => void }) {
+  return (
+    <nav style={{ flex: 1 }}>
+      <div className="nav-group">
+        <div className="nav-label">学习</div>
+        {NAV_ITEMS.slice(0, 2).map((item) => (
+          <NavLink
+            key={item.key}
+            to={item.key}
+            end={item.end}
+            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+            onClick={onNavigate}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </NavLink>
+        ))}
+      </div>
+      <div className="nav-group">
+        <div className="nav-label">创作</div>
+        {NAV_ITEMS.slice(2).map((item) => (
+          <NavLink
+            key={item.key}
+            to={item.key}
+            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+            onClick={onNavigate}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </NavLink>
+        ))}
+      </div>
+      {user.isAdmin && (
+        <div className="nav-group">
+          <div className="nav-label">管理</div>
+          {ADMIN_ITEMS.map((item) => (
+            <NavLink
+              key={item.key}
+              to={item.key}
+              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+              onClick={onNavigate}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function UserBox({ user, onLogout }: { user: UserDto; onLogout: () => void }) {
+  return (
+    <div className="sider-footer">
+      <div className="user-box">
+        <span className="avatar">{user.displayName.slice(0, 1)}</span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className="name">{user.displayName}</div>
+          <div className="role">
+            @{user.username} · {user.isAdmin ? '管理员' : '普通用户'}
+          </div>
+        </div>
+      </div>
+      <button className="sider-logout" onClick={onLogout}>
+        <LogoutOutlined /> 退出登录
+      </button>
+    </div>
+  );
+}
+
 function Shell() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const selected = location.pathname.startsWith('/records')
-    ? '/records'
-    : location.pathname.startsWith('/publish')
-      ? '/publish'
-      : location.pathname.startsWith('/admin')
-        ? location.pathname
-        : '/';
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
 
   const logout = async () => {
     try {
@@ -42,43 +135,51 @@ function Shell() {
   if (!user) return <Navigate to="/login" replace />;
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Header style={{ display: 'flex', alignItems: 'center', gap: 24, paddingInline: 24 }}>
-        <Link to="/" style={{ color: '#fff', fontWeight: 600, fontSize: 16, whiteSpace: 'nowrap' }}>
-          <RocketOutlined /> 数据库训练平台
-        </Link>
-        <Menu
-          mode="horizontal"
-          theme="dark"
-          selectedKeys={[selected]}
-          style={{ flex: 1, minWidth: 0, background: 'transparent' }}
-          items={[
-            { key: '/', label: <Link to="/">场景广场</Link> },
-            { key: '/records', label: <Link to="/records">我的记录</Link> },
-            { key: '/publish', label: <Link to="/publish">发布实验包</Link> },
-            ...(user.isAdmin
-              ? [
-                  { key: '/admin/users', label: <Link to="/admin/users">用户管理</Link> },
-                  { key: '/admin/settings', label: <Link to="/admin/settings">平台配置</Link> },
-                  { key: '/admin/status', label: <Link to="/admin/status">系统状态</Link> },
-                  { key: '/admin/labs', label: <Link to="/admin/labs">实验包</Link> },
-                ]
-              : []),
-          ]}
-        />
-        <Space>
-          <Tag color="blue">{user.isAdmin ? '管理员' : '用户'}</Tag>
-          <Avatar size="small">{user.displayName.slice(0, 1)}</Avatar>
-          <Typography.Text>{user.displayName}</Typography.Text>
-          <Button size="small" icon={<LogoutOutlined />} onClick={logout}>
-            退出
-          </Button>
-        </Space>
-      </Layout.Header>
-      <Layout.Content style={{ padding: 24, maxWidth: 1360, width: '100%', margin: '0 auto' }}>
-        <Outlet />
-      </Layout.Content>
-    </Layout>
+    <div className="app-shell">
+      <aside className="app-sider">
+        <NavLink to="/" className="brand" style={{ textDecoration: 'none' }}>
+          <BrandMark />
+          <div>
+            <div className="brand-name">数据库训练平台</div>
+            <div className="brand-sub">DATABASE LAB</div>
+          </div>
+        </NavLink>
+        <NavLinks user={user} />
+        <UserBox user={user} onLogout={logout} />
+      </aside>
+
+      <div className="app-main">
+        <div className="mobile-bar">
+          <Button type="text" icon={<MenuOutlined />} onClick={() => setMenuOpen(true)} />
+          <div className="brand" style={{ padding: 0 }}>
+            <BrandMark size={28} />
+            <div className="brand-name">数据库训练平台</div>
+          </div>
+        </div>
+        <div className="app-page">
+          <Outlet />
+        </div>
+      </div>
+
+      <Drawer
+        placement="left"
+        width={264}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        closable={false}
+        styles={{ body: { padding: '18px 14px', display: 'flex', flexDirection: 'column', minHeight: '100%' } }}
+      >
+        <NavLink to="/" className="brand" style={{ textDecoration: 'none' }} onClick={() => setMenuOpen(false)}>
+          <BrandMark />
+          <div>
+            <div className="brand-name">数据库训练平台</div>
+            <div className="brand-sub">DATABASE LAB</div>
+          </div>
+        </NavLink>
+        <NavLinks user={user} onNavigate={() => setMenuOpen(false)} />
+        <UserBox user={user} onLogout={logout} />
+      </Drawer>
+    </div>
   );
 }
 

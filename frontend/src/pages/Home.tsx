@@ -1,7 +1,21 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { App, Badge, Button, Card, Checkbox, Col, Empty, Input, Modal, Row, Select, Space, Spin, Tag, Typography } from 'antd';
-import { api, difficultyText, putJson, type CaseEntry, type Scenario, type TaskCard, type UserDto } from '../api';
+import { useNavigate } from 'react-router-dom';
+import { App, Button, Checkbox, Input, Modal, Segmented, Select, Spin, Tag, Typography } from 'antd';
+import {
+  ApartmentOutlined,
+  AppstoreOutlined,
+  ClockCircleOutlined,
+  DatabaseOutlined,
+  NodeIndexOutlined,
+  SafetyOutlined,
+  SaveOutlined,
+  SearchOutlined,
+  SwapOutlined,
+  TableOutlined,
+  ThunderboltOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
+import { api, difficultyText, engineText, putJson, type CaseEntry, type Scenario, type TaskCard, type UserDto } from '../api';
 import { useAuth } from '../App';
 
 const ENGINE_OPTIONS = [
@@ -18,6 +32,33 @@ const DIFFICULTY_OPTIONS = [
   { value: 5, label: '难度 5 · 专家' },
 ];
 
+const SCENARIO_ICONS: Record<string, React.ReactNode> = {
+  design: <TableOutlined />,
+  seed: <DatabaseOutlined />,
+  backup: <SaveOutlined />,
+  migrate: <SwapOutlined />,
+  perf: <ThunderboltOutlined />,
+  security: <SafetyOutlined />,
+  replication: <NodeIndexOutlined />,
+};
+
+function difficultyDots(d: number) {
+  return (
+    <span className="diff-dots" title={`难度 ${d} · ${difficultyText(d)}`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <i key={n} className={n <= d ? 'on' : ''} />
+      ))}
+    </span>
+  );
+}
+
+const TOPOLOGY_LABEL: Record<string, string> = {
+  single: '单节点',
+  migration: '迁移',
+  'mysql-replication': 'MySQL 主从',
+  'pg-replication': 'PostgreSQL 主从',
+};
+
 export default function HomePage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
@@ -27,6 +68,7 @@ export default function HomePage() {
   const [cases, setCases] = useState<CaseEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeScenario, setActiveScenario] = useState<string | null>(null);
+  const [view, setView] = useState<'tasks' | 'cases'>('tasks');
   const [keyword, setKeyword] = useState('');
   const [engineFilter, setEngineFilter] = useState<string>('all');
   const [difficultyFilter, setDifficultyFilter] = useState<number | 'all'>('all');
@@ -68,8 +110,9 @@ export default function HomePage() {
     setInterestsOpen(true);
   }, [user, loading]);
 
+  const kw = keyword.trim().toLowerCase();
+
   const visibleTasks = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
     return tasks.filter((t) => {
       if (activeScenario && t.scenario.slug !== activeScenario) return false;
       if (engineFilter !== 'all' && t.dbEngine !== engineFilter && t.dbEngine !== 'both') return false;
@@ -82,6 +125,15 @@ export default function HomePage() {
       );
     });
   }, [tasks, activeScenario, keyword, engineFilter, difficultyFilter]);
+
+  const visibleCases = useMemo(() => {
+    return cases.filter((c) => {
+      if (activeScenario && c.scenario.slug !== activeScenario) return false;
+      if (difficultyFilter !== 'all' && c.difficulty !== difficultyFilter) return false;
+      if (!kw) return true;
+      return c.title.toLowerCase().includes(kw) || c.symptom.toLowerCase().includes(kw);
+    });
+  }, [cases, activeScenario, keyword, difficultyFilter]);
 
   const saveInterests = async (values: string[]) => {
     setSavingInterests(true);
@@ -112,146 +164,174 @@ export default function HomePage() {
     );
   }
 
+  const completedCount = tasks.filter((t) => t.my.state === 'completed').length;
+  const inProgressCount = tasks.filter((t) => t.my.state === 'in_progress').length;
+  const hasFilters = engineFilter !== 'all' || difficultyFilter !== 'all' || keyword.trim().length > 0;
+
   return (
-    <Space direction="vertical" size={24} style={{ width: '100%' }}>
-      <div>
-        <Typography.Title level={3} style={{ marginBottom: 4 }}>
-          今天想练点什么？
-        </Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          七个典型场景，每个场景下都有可以随时进入的实操实验；操作过程中实时计算完成度。
-        </Typography.Paragraph>
-        <Typography.Link
-          style={{ fontSize: 12 }}
-          onClick={() => {
-            setInterestDraft(user?.interests ?? []);
-            setInterestsOpen(true);
-          }}
-        >
-          调整兴趣偏好（影响场景排序）
-        </Typography.Link>
+    <div>
+      <div className="home-hero">
+        <div>
+          <h1 className="page-title">你好，{user?.displayName ?? '同学'}</h1>
+          <p className="page-sub">选择一个场景开始练习，每个实验都在独立沙箱中进行，完成度实时更新。</p>
+          <Typography.Link
+            style={{ fontSize: 12 }}
+            onClick={() => {
+              setInterestDraft(user?.interests ?? []);
+              setInterestsOpen(true);
+            }}
+          >
+            调整兴趣偏好（影响场景排序）
+          </Typography.Link>
+        </div>
+        <div className="hero-stats">
+          <div className="hero-stat">
+            <div className="v">{tasks.length}</div>
+            <div className="l">全部实验</div>
+          </div>
+          <div className="hero-stat">
+            <div className="v">{completedCount}</div>
+            <div className="l">已完成</div>
+          </div>
+          <div className="hero-stat">
+            <div className="v" style={{ color: inProgressCount > 0 ? 'var(--warning)' : undefined }}>
+              {inProgressCount}
+            </div>
+            <div className="l">进行中</div>
+          </div>
+        </div>
       </div>
 
-      <Row gutter={[16, 16]}>
+      <div className="scenario-grid">
+        <button
+          className={`scenario-tile${activeScenario === null ? ' active' : ''}`}
+          onClick={() => setActiveScenario(null)}
+        >
+          <span className="name">
+            <AppstoreOutlined /> 全部场景
+          </span>
+          <span className="desc">查看所有已发布的实操实验与故障案例入口</span>
+          <span className="foot">
+            <span>{tasks.length} 个实验</span>
+          </span>
+        </button>
         {scenarios.map((s) => (
-          <Col key={s.slug} xs={12} md={8} lg={6} xxl={6}>
-            <Badge count={s.myCompletedCount} size="small" color="#52c41a" title={`已完成 ${s.myCompletedCount} 个`}>
-              <Card
-                hoverable
-                size="small"
-                onClick={() => setActiveScenario(activeScenario === s.slug ? null : s.slug)}
-                style={activeScenario === s.slug ? { borderColor: '#4c8dff', width: '100%' } : { width: '100%' }}
-              >
-                <Typography.Text strong>{s.name}</Typography.Text>
-                <div style={{ marginTop: 4, minHeight: 40, color: 'rgba(255,255,255,0.55)', fontSize: 12 }}>{s.description}</div>
-                <Space size={8}>
-                  <Tag>{s.labCount} 个实验</Tag>
-                  {s.myCompletedCount > 0 && <Tag color="success">已完成 {s.myCompletedCount}</Tag>}
-                </Space>
-              </Card>
-            </Badge>
-          </Col>
+          <button
+            key={s.slug}
+            className={`scenario-tile${activeScenario === s.slug ? ' active' : ''}`}
+            onClick={() => setActiveScenario(activeScenario === s.slug ? null : s.slug)}
+          >
+            <span className="name">
+              {SCENARIO_ICONS[s.slug] ?? <ApartmentOutlined />} {s.name}
+            </span>
+            <span className="desc">{s.description}</span>
+            <span className="foot">
+              <span>{s.labCount} 个实验</span>
+              {s.myCompletedCount > 0 && <span className="done">已完成 {s.myCompletedCount}</span>}
+            </span>
+          </button>
         ))}
-      </Row>
+      </div>
 
-      <Card
-        size="small"
-        title="故障案例入口"
-        extra={
-          <Space>
-            <Input.Search
-              allowClear
-              placeholder="搜索实验、标签"
-              style={{ width: 240 }}
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-            />
-            {activeScenario && (
-              <Tag closable onClose={() => setActiveScenario(null)} color="blue">
-                {scenarios.find((s) => s.slug === activeScenario)?.name ?? activeScenario}
-              </Tag>
-            )}
-          </Space>
-        }
-      >
-        <Row gutter={[12, 12]}>
-          {cases.map((c) => (
-            <Col key={c.slug} xs={24} md={12} xl={8}>
-              <Card size="small" hoverable onClick={() => navigate(`/tasks/${c.taskSlug}`)}>
-                <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                  <Space>
-                    <Typography.Text strong>{c.title}</Typography.Text>
-                    <Tag color="volcano">{difficultyText(c.difficulty)}</Tag>
-                  </Space>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {c.symptom}
-                  </Typography.Text>
-                  <Tag>{c.scenario.name}</Tag>
-                </Space>
-              </Card>
-            </Col>
-          ))}
-        </Row>
-      </Card>
-
-      <div>
-        <Space style={{ width: '100%', justifyContent: 'space-between' }} wrap>
-          <Typography.Title level={4} style={{ margin: 0 }}>
-            实验列表
-          </Typography.Title>
-          <Space wrap>
-            <Select size="small" style={{ width: 140 }} value={engineFilter} onChange={setEngineFilter} options={ENGINE_OPTIONS} />
-            <Select size="small" style={{ width: 150 }} value={difficultyFilter} onChange={setDifficultyFilter} options={DIFFICULTY_OPTIONS} />
-            {(engineFilter !== 'all' || difficultyFilter !== 'all') && (
-              <Button
-                size="small"
-                onClick={() => {
-                  setEngineFilter('all');
-                  setDifficultyFilter('all');
-                }}
-              >
-                清除筛选
-              </Button>
-            )}
-          </Space>
-        </Space>
-        {visibleTasks.length === 0 ? (
-          <Empty description="没有匹配的实验" />
-        ) : (
-          <Row gutter={[16, 16]}>
-            {visibleTasks.map((t) => (
-              <Col key={t.slug} xs={24} md={12} xl={8}>
-                <Card
-                  hoverable
-                  onClick={() => navigate(`/tasks/${t.slug}`)}
-                  title={
-                    <Space>
-                      <span>{t.title}</span>
-                      <Tag>{t.scenario.name}</Tag>
-                    </Space>
-                  }
-                  extra={<Tag color="blue">{difficultyText(t.difficulty)}</Tag>}
-                >
-                  <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }} style={{ minHeight: 44 }}>
-                    {t.summary}
-                  </Typography.Paragraph>
-                  <Space wrap size={6}>
-                    <Tag>{t.dbEngine === 'both' ? 'MySQL / PostgreSQL' : t.dbEngine}</Tag>
-                    <Tag>约 {t.estimatedMinutes} 分钟</Tag>
-                    <Tag>{t.topology}</Tag>
-                    {t.my.state === 'completed' && <Tag color="success">已完成 100%</Tag>}
-                    {t.my.state === 'in_progress' && <Tag color="processing">进行中 {t.my.completion}%</Tag>}
-                  </Space>
-                </Card>
-              </Col>
-            ))}
-          </Row>
+      <div className="toolbar">
+        <Segmented
+          value={view}
+          onChange={(v) => setView(v as 'tasks' | 'cases')}
+          options={[
+            { label: `实验 ${visibleTasks.length}`, value: 'tasks' },
+            { label: `故障案例 ${visibleCases.length}`, value: 'cases' },
+          ]}
+        />
+        <Input
+          allowClear
+          prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
+          placeholder="搜索实验标题、简介或标签"
+          style={{ width: 260 }}
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
+        <div className="grow" />
+        {view === 'tasks' && (
+          <Select
+            style={{ width: 140 }}
+            value={engineFilter}
+            onChange={setEngineFilter}
+            options={ENGINE_OPTIONS}
+          />
+        )}
+        <Select
+          style={{ width: 150 }}
+          value={difficultyFilter}
+          onChange={setDifficultyFilter}
+          options={DIFFICULTY_OPTIONS}
+        />
+        {hasFilters && (
+          <Button
+            onClick={() => {
+              setEngineFilter('all');
+              setDifficultyFilter('all');
+              setKeyword('');
+            }}
+          >
+            清除筛选
+          </Button>
         )}
       </div>
 
-      <Typography.Paragraph type="secondary" style={{ textAlign: 'center' }}>
-        <Link to="/records">查看我的全部记录</Link>
-      </Typography.Paragraph>
+      {view === 'tasks' ? (
+        visibleTasks.length === 0 ? (
+          <div className="surface empty-hint">没有匹配的实验，调整筛选条件或搜索关键词试试。</div>
+        ) : (
+          <div className="task-grid">
+            {visibleTasks.map((t) => (
+              <button key={t.slug} className="task-card" onClick={() => navigate(`/tasks/${t.slug}`)}>
+                <div className="task-card-top">
+                  <span className="scenario">{t.scenario.name}</span>
+                  {t.my.state === 'completed' ? (
+                    <span className="pill success">已完成 100%</span>
+                  ) : t.my.state === 'in_progress' ? (
+                    <span className="pill primary">进行中 {t.my.completion}%</span>
+                  ) : (
+                    difficultyDots(t.difficulty)
+                  )}
+                </div>
+                <h4>{t.title}</h4>
+                <p>{t.summary}</p>
+                <div className="task-meta">
+                  <span className="meta-item mono">{engineText(t.dbEngine)}</span>
+                  <span className="meta-item">
+                    <ClockCircleOutlined /> {t.estimatedMinutes} 分钟
+                  </span>
+                  <span className="meta-item">{TOPOLOGY_LABEL[t.topology] ?? t.topology}</span>
+                  {t.my.state !== 'not_started' && (
+                    <span className="meta-item muted">{difficultyText(t.difficulty)}</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )
+      ) : visibleCases.length === 0 ? (
+        <div className="surface empty-hint">没有匹配的故障案例。</div>
+      ) : (
+        <div className="case-grid">
+          {visibleCases.map((c) => (
+            <button key={c.slug} className="case-card" onClick={() => navigate(`/tasks/${c.taskSlug}`)}>
+              <div className="case-top">
+                <span className="case-title">
+                  <WarningOutlined style={{ color: 'var(--warning)', marginRight: 6 }} />
+                  {c.title}
+                </span>
+                <Tag color="volcano" style={{ marginInlineEnd: 0 }}>
+                  {difficultyText(c.difficulty)}
+                </Tag>
+              </div>
+              <div className="case-symptom">{c.symptom}</div>
+              <span className="pill">{c.scenario.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <Modal
         open={interestsOpen}
@@ -259,14 +339,14 @@ export default function HomePage() {
         onCancel={skipInterests}
         maskClosable={false}
         footer={
-          <Space>
+          <>
             <Button onClick={skipInterests} disabled={savingInterests}>
               跳过
             </Button>
             <Button type="primary" loading={savingInterests} onClick={() => void saveInterests(interestDraft)}>
               保存偏好
             </Button>
-          </Space>
+          </>
         }
       >
         <Typography.Paragraph type="secondary">
@@ -279,6 +359,6 @@ export default function HomePage() {
           options={scenarios.map((s) => ({ label: `${s.name}（${s.description}）`, value: s.slug }))}
         />
       </Modal>
-    </Space>
+    </div>
   );
 }

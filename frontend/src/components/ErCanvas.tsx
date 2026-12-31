@@ -163,15 +163,15 @@ function TableNode({ data, selected }: NodeProps<TableNodeType>) {
     <div
       style={{
         minWidth: 200,
-        background: '#111a2e',
-        border: `1px solid ${issues.length ? '#faad14' : selected ? '#4c8dff' : 'rgba(255,255,255,0.2)'}`,
+        background: '#0E2830',
+        border: `1px solid ${issues.length ? '#faad14' : selected ? '#5CE1E6' : 'rgba(255,255,255,0.2)'}`,
         borderRadius: 8,
-        boxShadow: selected ? '0 0 0 2px rgba(76,141,255,0.4)' : '0 4px 12px rgba(0,0,0,0.35)',
+        boxShadow: selected ? '0 0 0 2px rgba(92,225,230,0.4)' : '0 4px 12px rgba(0,0,0,0.35)',
         overflow: 'hidden',
       }}
     >
-      <Handle type="target" position={Position.Left} style={{ background: '#4c8dff' }} />
-      <div style={{ padding: '6px 10px', background: '#16243f', fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between' }}>
+      <Handle type="target" position={Position.Left} style={{ background: '#5CE1E6' }} />
+      <div style={{ padding: '6px 10px', background: '#123B45', fontWeight: 600, fontSize: 13, display: 'flex', justifyContent: 'space-between' }}>
         <span>{table.name || '(未命名)'}</span>
         {issues.length > 0 && <span title={issues.join('\n')} style={{ color: '#faad14' }}>!</span>}
       </div>
@@ -188,7 +188,7 @@ function TableNode({ data, selected }: NodeProps<TableNodeType>) {
           </div>
         ))}
       </div>
-      <Handle type="source" position={Position.Right} style={{ background: '#4c8dff' }} />
+      <Handle type="source" position={Position.Right} style={{ background: '#5CE1E6' }} />
     </div>
   );
 }
@@ -305,9 +305,9 @@ function ErCanvasInner({
           target: fk.referencedTable,
           label: `${fk.columns.join(',')} → ${fk.referencedColumns.join(',')}`,
           animated: false,
-          style: { stroke: '#4c8dff' },
-          labelStyle: { fill: '#b9cdf5', fontSize: 11 },
-          labelBgStyle: { fill: '#111a2e' },
+          style: { stroke: '#5CE1E6' },
+          labelStyle: { fill: '#B8D6DB', fontSize: 11 },
+          labelBgStyle: { fill: '#0E2830' },
           markerEnd: { type: MarkerType.ArrowClosed },
         });
       });
@@ -549,7 +549,7 @@ function ErCanvasInner({
   const exportImage = async (kind: 'png' | 'svg') => {
     if (!wrapperRef.current) return;
     try {
-      const dataUrl = kind === 'png' ? await toPng(wrapperRef.current, { backgroundColor: '#0b1220' }) : await toSvg(wrapperRef.current, { backgroundColor: '#0b1220' });
+      const dataUrl = kind === 'png' ? await toPng(wrapperRef.current, { backgroundColor: '#081A20' }) : await toSvg(wrapperRef.current, { backgroundColor: '#081A20' });
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = `er-model.${kind}`;
@@ -644,7 +644,7 @@ function ErCanvasInner({
             >
               <Background gap={20} color="rgba(255,255,255,0.08)" />
               <Controls />
-              <MiniMap pannable zoomable nodeColor="#16243f" maskColor="rgba(0,0,0,0.4)" />
+              <MiniMap pannable zoomable nodeColor="#123B45" maskColor="rgba(0,0,0,0.4)" />
             </ReactFlow>
           )}
         </div>

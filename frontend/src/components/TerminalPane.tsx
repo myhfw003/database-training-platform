@@ -39,7 +39,7 @@ export default function TerminalPane({
       cursorBlink: true,
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      theme: { background: '#0b1220', foreground: '#d6e4ff', cursor: '#4c8dff' },
+      theme: { background: '#081A20', foreground: '#D8F4F6', cursor: '#5CE1E6' },
       scrollback: 2000,
     });
     const fit = new FitAddon();
@@ -148,7 +148,7 @@ export default function TerminalPane({
         style={{
           width: '100%',
           height: 360,
-          background: '#0b1220',
+          background: '#081A20',
           borderRadius: 6,
           padding: 8,
           overflow: 'hidden',

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, App, Button, Card, Descriptions, List, Space, Spin, Tag, Typography } from 'antd';
-import { api, postJson, statusText, type AttemptInfo, type ProgressInfo } from '../api';
+import { Alert, App, Button, Space, Spin, Tag } from 'antd';
+import { api, engineText, postJson, statusText, type AttemptInfo, type ProgressInfo } from '../api';
 import CompletionRing from '../components/CompletionRing';
+import PageHeader from '../components/PageHeader';
 
 const TERMINAL = new Set(['completed', 'failed', 'expired', 'cancelled']);
 const END_REASON_TEXT: Record<string, string> = {
@@ -81,19 +82,19 @@ export default function RecordPage() {
   const completion = Number(progress?.completion ?? attempt.completion);
   const terminal = TERMINAL.has(attempt.status);
   const checkpoints = progress?.checkpoints ?? [];
+  const metCount = checkpoints.filter((cp) => cp.status === 'met').length;
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Card
-        size="small"
-        title={
-          <Space wrap>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              {attempt.task?.title ?? `尝试 #${attempt.id}`}
-            </Typography.Title>
-            <Tag>{attempt.task?.scenario?.name ?? '—'}</Tag>
-            <Tag color={attempt.status === 'completed' ? 'success' : 'default'}>{statusText[attempt.status] ?? attempt.status}</Tag>
-          </Space>
+    <div>
+      <PageHeader
+        title={attempt.task?.title ?? `尝试 #${attempt.id}`}
+        subtitle={
+          <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+            <Tag style={{ marginInlineEnd: 0 }}>{attempt.task?.scenario?.name ?? '—'}</Tag>
+            <Tag color={attempt.status === 'completed' ? 'success' : 'default'} style={{ marginInlineEnd: 0 }}>
+              {statusText[attempt.status] ?? attempt.status}
+            </Tag>
+          </span>
         }
         extra={
           <Space>
@@ -104,67 +105,108 @@ export default function RecordPage() {
             </Button>
           </Space>
         }
-      >
-        <Space size={32} wrap align="start">
-          <CompletionRing percent={completion} size={110} completed={attempt.status === 'completed'} />
-          <Descriptions size="small" column={2}>
-            <Descriptions.Item label="数据库引擎">{attempt.task?.dbEngine}</Descriptions.Item>
-            <Descriptions.Item label="拓扑">{attempt.task?.topology}</Descriptions.Item>
-            <Descriptions.Item label="开始时间">
-              {attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="结束时间">
-              {attempt.finishedAt ? new Date(attempt.finishedAt).toLocaleString() : '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="用时">{formatDuration(attempt.startedAt, attempt.finishedAt)}</Descriptions.Item>
-            <Descriptions.Item label="结束原因">
-              {attempt.endReason ? END_REASON_TEXT[attempt.endReason] ?? attempt.endReason : '—'}
-            </Descriptions.Item>
-          </Descriptions>
-        </Space>
-        {!terminal && (
-          <Alert
-            style={{ marginTop: 12 }}
-            type="info"
-            showIcon
-            message="该尝试尚未结束，完成记录会在结束后冻结"
-          />
-        )}
-      </Card>
+      />
 
-      <Card size="small" title={`检查点明细（${checkpoints.length} 项）`}>
-        <List
-          dataSource={checkpoints}
-          locale={{ emptyText: '暂无检查点数据' }}
-          renderItem={(cp) => (
-            <List.Item>
-              <List.Item.Meta
-                title={
-                  <Space wrap>
-                    <Tag color={cp.status === 'met' ? 'success' : cp.status === 'error' ? 'warning' : 'default'}>
+      {!terminal && (
+        <Alert
+          style={{ marginBottom: 16 }}
+          type="info"
+          showIcon
+          message="该尝试尚未结束，完成记录会在结束后冻结"
+        />
+      )}
+
+      <div className="page-grid-2">
+        <aside className="side-sticky">
+          <section className="surface">
+            <div className="surface-body">
+              <CompletionRing percent={completion} size={112} completed={attempt.status === 'completed'} />
+              <div className="meta-list" style={{ marginTop: 20 }}>
+                <div className="meta-row">
+                  <span className="k">数据库引擎</span>
+                  <span className="v">{engineText(attempt.task?.dbEngine ?? '')}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">拓扑</span>
+                  <span className="v">{attempt.task?.topology}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">开始时间</span>
+                  <span className="v">{attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : '—'}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">结束时间</span>
+                  <span className="v">{attempt.finishedAt ? new Date(attempt.finishedAt).toLocaleString() : '—'}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">用时</span>
+                  <span className="v">{formatDuration(attempt.startedAt, attempt.finishedAt)}</span>
+                </div>
+                <div className="meta-row">
+                  <span className="k">结束原因</span>
+                  <span className="v" style={{ textAlign: 'right' }}>
+                    {attempt.endReason ? END_REASON_TEXT[attempt.endReason] ?? attempt.endReason : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+        </aside>
+
+        <div style={{ display: 'grid', gap: 18 }}>
+          <section className="surface">
+            <div className="surface-head">
+              <h2 className="surface-title">
+                检查点明细 <span className="section-count">{metCount} / {checkpoints.length} 已达成</span>
+              </h2>
+            </div>
+            <div className="surface-body">
+              {checkpoints.length === 0 ? (
+                <div className="empty-hint">暂无检查点数据</div>
+              ) : (
+                checkpoints.map((cp, idx) => (
+                  <div className="checkpoint-row" key={cp.id}>
+                    <span className="checkpoint-idx">{String(idx + 1).padStart(2, '0')}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 500 }}>{cp.title}</span>
+                        {cp.hintUsed && <span className="pill warning">已用提示（系数 {progress?.hintPenalty ?? 0.5}）</span>}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                        权重 {cp.weight} · 贡献 {Number(cp.contribution).toFixed(1)} 分
+                      </div>
+                    </div>
+                    <Tag
+                      color={cp.status === 'met' ? 'success' : cp.status === 'error' ? 'warning' : 'default'}
+                      style={{ marginInlineEnd: 0 }}
+                    >
                       {cp.status === 'met' ? '已达成' : cp.status === 'error' ? '判定异常' : '未达成'}
                     </Tag>
-                    <Typography.Text strong>{cp.title}</Typography.Text>
-                    {cp.hintUsed && <Tag color="orange">已用提示（系数 {progress?.hintPenalty ?? 0.5}）</Tag>}
-                  </Space>
-                }
-                description={`权重 ${cp.weight} · 贡献 ${Number(cp.contribution).toFixed(1)} 分`}
-              />
-            </List.Item>
-          )}
-        />
-      </Card>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
 
-      {attempt.status === 'completed' && (
-        <Card size="small">
-          <Space>
-            <Tag color="success">实验已完成 100%</Tag>
-            <Button type="primary" loading={restarting} onClick={() => void restart()}>
-              再来一次
-            </Button>
-          </Space>
-        </Card>
-      )}
-    </Space>
+          {attempt.status === 'completed' && (
+            <section className="surface">
+              <div className="surface-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                <Space>
+                  <Tag color="success" style={{ marginInlineEnd: 0 }}>
+                    实验已完成 100%
+                  </Tag>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    可以再来一次巩固操作，或换一个实验继续练习。
+                  </span>
+                </Space>
+                <Button type="primary" loading={restarting} onClick={() => void restart()}>
+                  再来一次
+                </Button>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

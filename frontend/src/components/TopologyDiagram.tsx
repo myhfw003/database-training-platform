@@ -17,7 +17,7 @@ const STATE_COLORS: Record<string, string> = {
   ready: '#52c41a',
   active: '#52c41a',
   stopped: '#ff4d4f',
-  created: '#4c8dff',
+  created: '#5CE1E6',
 };
 const REPLICATION_COLORS: Record<string, string> = {
   ok: '#52c41a',
@@ -94,11 +94,11 @@ export default function TopologyDiagram({
           立即刷新
         </Button>
       </Space>
-      <div style={{ overflowX: 'auto', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, background: '#0b1220' }}>
+      <div style={{ overflowX: 'auto', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 8, background: '#081A20' }}>
         <svg width={width} height={height} role="img" aria-label="实验环境拓扑图">
           <defs>
             <marker id="dtp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="#4c8dff" />
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="#5CE1E6" />
             </marker>
           </defs>
           {roles.map((role, idx) => {
@@ -112,16 +112,16 @@ export default function TopologyDiagram({
                     y1={yOf + nodeH / 2}
                     x2={xOf(idx + 1) - 6}
                     y2={yOf + nodeH / 2}
-                    stroke="#4c8dff"
+                    stroke="#5CE1E6"
                     strokeWidth={2}
                     markerEnd="url(#dtp-arrow)"
                   />
                 )}
-                <rect x={x} y={yOf} width={nodeW} height={nodeH} rx={10} fill="#111a2e" stroke={stateColor} strokeWidth={2} />
-                <text x={x + nodeW / 2} y={yOf + 24} textAnchor="middle" fill="#e6f0ff" fontSize={14} fontWeight={600}>
+                <rect x={x} y={yOf} width={nodeW} height={nodeH} rx={10} fill="#0E2830" stroke={stateColor} strokeWidth={2} />
+                <text x={x + nodeW / 2} y={yOf + 24} textAnchor="middle" fill="#E6FAFB" fontSize={14} fontWeight={600}>
                   {role.role}
                 </text>
-                <text x={x + nodeW / 2} y={yOf + 44} textAnchor="middle" fill="#9fb8e0" fontSize={12}>
+                <text x={x + nodeW / 2} y={yOf + 44} textAnchor="middle" fill="#9EC5CE" fontSize={12}>
                   {role.engine} · {role.state}
                 </text>
                 <circle cx={x + 16} cy={yOf + 16} r={5} fill={stateColor} />
@@ -143,7 +143,7 @@ export default function TopologyDiagram({
             );
           })}
           {info.topology === 'migration' && (
-            <text x={xOf(0) + nodeW + gap / 2} y={yOf + nodeH / 2 - 10} textAnchor="middle" fill="#9fb8e0" fontSize={12}>
+            <text x={xOf(0) + nodeW + gap / 2} y={yOf + nodeH / 2 - 10} textAnchor="middle" fill="#9EC5CE" fontSize={12}>
               迁移
             </text>
           )}
