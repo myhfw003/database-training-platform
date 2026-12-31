@@ -27,8 +27,36 @@ injections:
     params:
       connections: 20
       holdSeconds: 180
+guide:
+  enabled: true
+  background: "数据库连接被打满，业务报“Too many connections”，需要找出占用连接的会话并释放。"
+  prerequisites:
+    - "information_schema.processlist"
+    - "KILL 命令"
+    - "连接数与 sleep 会话排查"
+  goals:
+    - "能查出占用大量连接的会话"
+    - "能 KILL 掉异常的 SLEEP 会话"
+    - "能确认 root 会话数回到正常范围"
+  review:
+    summary: "大量连接是长时间 SLEEP 的 SELECT SLEEP() 查询。在 processlist 中查到对应 id，用 KILL <id> 释放，直到连接数恢复正常。"
+    reference: "SELECT id, user, command, time, info FROM information_schema.processlist WHERE command = 'Query' AND info LIKE 'SELECT SLEEP%';\nKILL <id>;"
+    pitfalls:
+      - "先看 processlist 找出异常会话"
+      - "KILL 会自动释放连接，不需要重启服务"
+      - "KILL 完重新查询确认连接数下降"
 checkpoints:
   - id: connections-normal
+    guide:
+      goal: "root 会话数回到正常范围"
+      how: "查询 processlist 中占用连接的 SLEEP 查询并 KILL"
+      points:
+        - "用 information_schema.processlist 过滤"
+        - "KILL <id> 释放连接"
+    hints:
+      direction: "连接被打满了，去 processlist 里找那些长时间睡眠的查询会话，逐个 KILL"
+      method: "SELECT id, command, time, info FROM information_schema.processlist WHERE command = 'Query' AND info LIKE 'SELECT SLEEP%';\nKILL <id>;"
+      answer: "SELECT id FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP%';  -- 对每个 id 执行 KILL <id>;"
     title: "root 会话数回到正常范围"
     weight: 2
     hint: "查询 information_schema.processlist 找出大量 Sleep 会话并 KILL"

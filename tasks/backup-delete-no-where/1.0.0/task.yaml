@@ -32,8 +32,36 @@ injections:
     at: prep
     role: primary
     file: files/injections/delete-all.sql
+guide:
+  enabled: true
+  background: "orders 表被一条没有 WHERE 的 DELETE 清空了，需要借助 binlog 或逻辑备份把数据恢复到故障前状态。"
+  prerequisites:
+    - "逻辑备份 mysqldump 与还原"
+    - "MySQL binlog 与 mysqlbinlog 行事件解析"
+    - "INSERT 重放"
+  goals:
+    - "能判断可用的恢复来源（备份/binlog）"
+    - "能把误删数据完整恢复到 orders 表"
+    - "能校验行数与金额合计与故障前一致"
+  review:
+    summary: "故障前已有逻辑备份 /workspace/backup/database.sql，binlog 位于 /var/lib/mysql-data/binlog.*。可用 mysqlbinlog --base64-output=DECODE-ROWS 找到 DELETE 之前的行事件并提取 INSERT，或直接用逻辑备份导入，最后核对行数与金额合计。"
+    reference: "mysqlbinlog --base64-output=DECODE-ROWS -v /var/lib/mysql-data/binlog.000001 > /workspace/backup/binlog.sql\n-- 找出 DELETE FROM orders 之前的 INSERT 并执行\nSOURCE /workspace/backup/database.sql;  -- 或用逻辑备份直接整体导入\nSELECT COUNT(*), SUM(amount) FROM orders;"
+    pitfalls:
+      - "先判断用备份还是 binlog，备份通常更简单"
+      - "重放 INSERT 前确认表是空的，避免重复"
+      - "恢复后一定校验行数与金额合计"
 checkpoints:
   - id: table-intact
+    guide:
+      goal: "确认订单表结构仍在"
+      how: "查看 orders 表是否存在且结构完好"
+      points:
+        - "DELETE 不会删除表结构"
+        - "用 SHOW TABLES / DESC 确认"
+    hints:
+      direction: "DELETE 只删数据不删表，先别急着重连表"
+      method: "SHOW TABLES LIKE 'orders'; DESC orders;"
+      answer: "SHOW TABLES LIKE 'orders'; DESC orders; 表存在即可，不需要重建表。"
     title: "订单表仍然存在"
     weight: 1
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: 1
   - id: row-count
+    guide:
+      goal: "恢复被删除的订单行"
+      how: "从逻辑备份或 binlog 中提取删除前的数据写回 orders"
+      points:
+        - "备份文件在 /workspace/backup/database.sql"
+        - "binlog 在 /var/lib/mysql-data/ 下"
+    hints:
+      direction: "数据有两个来源：逻辑备份和 binlog；先用更省事的方式把行写回去"
+      method: "mysqlbinlog --base64-output=DECODE-ROWS -v /var/lib/mysql-data/binlog.000001 > /workspace/backup/binlog.sql\n-- 提取其中 DELETE 前的 INSERT 并执行"
+      answer: "SOURCE /workspace/backup/database.sql;\n-- 若备份只含结构，则解析 binlog 后执行其中的 INSERT INTO orders ..."
     title: "订单行数恢复到故障前"
     weight: 2
     hint: "检查 binlog 中被删除前的 INSERT 语句或使用备份文件"
@@ -55,6 +93,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: amount-sum
+    guide:
+      goal: "校验金额合计与故障前一致"
+      how: "对恢复后的 orders 做 COUNT 与 SUM 校验"
+      points:
+        - "对比故障前的基准值"
+        - "不要只数行数，金额也要核对"
+    hints:
+      direction: "恢复完成别急着结束，先核对行数和金额是否与故障前一致"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "SELECT COUNT(*), SUM(amount) FROM orders; 与备份中的值一致（或与故障前快照一致）即可。"
     title: "订单金额合计一致"
     weight: 2
     validator:

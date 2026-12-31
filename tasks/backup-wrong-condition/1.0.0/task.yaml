@@ -34,8 +34,36 @@ injections:
     file: files/injections/delete-paid.sql
     params:
       miscondition: "误把 pending 写成 paid"
+guide:
+  enabled: true
+  background: "一次条件写错的 DELETE 删掉了部分已支付订单，需要只把缺失的 paid 订单补回来，不能影响现有数据。"
+  prerequisites:
+    - "INSERT ... SELECT 与 INSERT IGNORE"
+    - "主键冲突处理"
+    - "条件过滤 status='paid'"
+  goals:
+    - "能找出被误删的是哪些订单"
+    - "能用备份补回缺失的 paid 订单"
+    - "能保证现有行不被重复或覆盖"
+  review:
+    summary: "把备份数据导入临时表，筛选 status='paid' 且主键不存在于 orders 的行，用 INSERT IGNORE INTO orders SELECT ... 补回，避免主键冲突报错。"
+    reference: "INSERT IGNORE INTO orders SELECT * FROM backup_orders WHERE status = 'paid';\nSELECT COUNT(*), SUM(amount) FROM orders;"
+    pitfalls:
+      - "不要用 REPLACE 或整表覆盖，会误伤现有数据"
+      - "只补 status='paid' 的行"
+      - "用 NOT EXISTS 或 INSERT IGNORE 防止主键冲突"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "恢复完整订单行数"
+      how: "用备份补齐被删除的订单"
+      points:
+        - "备份在 /workspace/backup/database.sql"
+        - "只补缺失行，不覆盖现有行"
+    hints:
+      direction: "行数少了，说明有订单被删；用备份补齐缺失主键"
+      method: "INSERT IGNORE INTO orders SELECT * FROM backup_orders WHERE status = 'paid';"
+      answer: "CREATE TABLE backup_orders ...; INSERT IGNORE INTO orders SELECT * FROM backup_orders WHERE status = 'paid';"
     title: "订单行数恢复完整"
     weight: 2
     validator:
@@ -46,6 +74,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: paid-restored
+    guide:
+      goal: "已支付订单重新存在"
+      how: "确认 status='paid' 的订单都已补回且金额正确"
+      points:
+        - "统计 paid 订单数量"
+        - "与备份对比"
+    hints:
+      direction: "补完后确认已支付订单的数量和内容与备份一致"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders WHERE status = 'paid';"
+      answer: "SELECT COUNT(*), SUM(amount) FROM orders WHERE status = 'paid'; 与备份中的 paid 统计一致。"
     title: "已支付订单重新存在"
     weight: 1
     validator:
@@ -56,6 +94,16 @@ checkpoints:
         operator: gte
         value: 1
   - id: amount-sum
+    guide:
+      goal: "校验金额合计一致"
+      how: "恢复后核对总行数与金额合计"
+      points:
+        - "和故障前基准对比"
+        - "确保没有重复插入"
+    hints:
+      direction: "核对总行数和金额合计是否回到故障前"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "SELECT COUNT(*), SUM(amount) FROM orders; 与备份基准一致，且无重复主键。"
     title: "订单金额合计一致"
     weight: 2
     validator:

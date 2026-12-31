@@ -12,7 +12,7 @@ import {
   SettingOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { api, auth, type UserDto } from './api';
+import { api, auth, type FeatureFlags, type UserDto } from './api';
 import BrandMark from './components/BrandMark';
 import LoginPage from './pages/Login';
 import HomePage from './pages/Home';
@@ -23,8 +23,9 @@ import RecordPage from './pages/RecordPage';
 import PublishPage from './pages/Publish';
 import { AdminLabsPage, AdminSettingsPage, AdminStatusPage, AdminUsersPage } from './pages/Admin';
 
-type AuthCtx = { user: UserDto | null; setUser: (u: UserDto | null) => void };
-const AuthContext = createContext<AuthCtx>({ user: null, setUser: () => {} });
+const DEFAULT_FEATURES: FeatureFlags = { onboardingEnabled: true, studyGuideEnabled: true, reviewEnabled: true };
+type AuthCtx = { user: UserDto | null; setUser: (u: UserDto | null) => void; features: FeatureFlags };
+const AuthContext = createContext<AuthCtx>({ user: null, setUser: () => {}, features: DEFAULT_FEATURES });
 export const useAuth = () => useContext(AuthContext);
 
 const NAV_ITEMS = [
@@ -193,6 +194,7 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const [user, setUserState] = useState<UserDto | null>(auth.user);
+  const [features, setFeatures] = useState<FeatureFlags>(DEFAULT_FEATURES);
   // 用户信息更新（如兴趣偏好）同步写回 localStorage，刷新后仍保留
   const setUser = useCallback((u: UserDto | null) => {
     if (u) auth.updateUser(u);
@@ -203,7 +205,21 @@ export default function App() {
     if (auth.accessToken && !auth.user) setUserState(null);
   }, []);
 
-  const value = useMemo(() => ({ user, setUser }), [user, setUser]);
+  // 引导类功能的全局开关（管理端可关闭）
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    api<FeatureFlags>('/api/v1/features')
+      .then((f) => {
+        if (!cancelled) setFeatures({ ...DEFAULT_FEATURES, ...f });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const value = useMemo(() => ({ user, setUser, features }), [user, setUser, features]);
 
   return (
     <AuthContext.Provider value={value}>

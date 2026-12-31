@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Dtp.Api.Admin;
 using Dtp.Api.Auth;
 using Dtp.Api.Common;
 using Dtp.Api.Data;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Dtp.Api.Attempts;
 
-/// <summary>实时进度、提示（折减完成度）、立即检查（06 §1–§2、F-05）。</summary>
+/// <summary>实时进度、分级提示（折减完成度）、立即检查、完成后复盘（06 §1–§2、F-05、04 §10）。</summary>
 public static class AttemptProgressEndpoints
 {
     private const int ManualCheckWaitMs = 2000;
@@ -21,6 +22,7 @@ public static class AttemptProgressEndpoints
         group.MapGet("/{id:long}/progress", GetProgress);
         group.MapPost("/{id:long}/hints/{checkpointId}", UseHint);
         group.MapPost("/{id:long}/check", ManualCheck);
+        group.MapGet("/{id:long}/review", GetReview);
     }
 
     private static async Task<IResult> GetProgress(long id, HttpContext ctx, DtpDbContext db)
@@ -35,7 +37,7 @@ public static class AttemptProgressEndpoints
     }
 
     private static async Task<IResult> UseHint(
-        long id, string checkpointId, HttpContext ctx, DtpDbContext db, IRealtimeNotifier notifier)
+        long id, string checkpointId, string? level, HttpContext ctx, DtpDbContext db, IRealtimeNotifier notifier)
     {
         var me = CurrentUser.Require(ctx);
         var attempt = await db.Attempts.FirstOrDefaultAsync(a => a.Id == id);
@@ -56,9 +58,39 @@ public static class AttemptProgressEndpoints
 
         var manifestCheckpoints = ManifestCheckpointReader.Read(version.Manifest.RootElement);
         var checkpoint = manifestCheckpoints.FirstOrDefault(c => c.Id == checkpointId);
-        if (checkpoint is null || checkpoint.Hint is null)
+        if (checkpoint is null || !checkpoint.EffectiveHints.HasAny)
         {
             return ApiResults.NotFound("hint_not_found", "该检查点没有提供提示");
+        }
+
+        var hints = checkpoint.EffectiveHints;
+        var normalizedLevel = string.IsNullOrWhiteSpace(level)
+            ? (hints.Method is not null ? "method" : hints.Answer is not null ? "answer" : "direction")
+            : HintSet.NormalizeLevel(level);
+        var hintText = hints.ForLevel(normalizedLevel);
+        if (hintText is null)
+        {
+            return ApiResults.NotFound("hint_not_found", "该检查点没有提供该级别的提示");
+        }
+
+        var derived = ToJsonObject(attempt.DerivedParams);
+        var renderedHint = PlaceholderRenderer.Render(hintText, derived);
+
+        // 方向提示免费：不记提示使用、不折减完成度（04 §10）
+        if (normalizedLevel == "direction")
+        {
+            var alreadyUsed = await db.HintUsages.AnyAsync(h => h.AttemptId == id && h.CheckpointId == checkpointId)
+                              || await db.CheckpointProgress.AnyAsync(c => c.AttemptId == id && c.CheckpointId == checkpointId && c.HintUsed);
+            return Results.Json(new
+            {
+                checkpointId,
+                level = normalizedLevel,
+                hint = renderedHint,
+                hintUsed = alreadyUsed,
+                penaltyApplied = false,
+                hintPenalty = attempt.HintPenalty,
+                completion = attempt.Completion,
+            });
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -116,13 +148,13 @@ public static class AttemptProgressEndpoints
             });
         }
 
-        var derived = ToJsonObject(attempt.DerivedParams);
-        var renderedHint = PlaceholderRenderer.Render(checkpoint.Hint, derived);
         return Results.Json(new
         {
             checkpointId,
+            level = normalizedLevel,
             hint = renderedHint,
             hintUsed = true,
+            penaltyApplied = !already && !wasUsed,
             hintPenalty = attempt.HintPenalty,
             completion,
         });
@@ -175,6 +207,90 @@ public static class AttemptProgressEndpoints
         });
     }
 
+    private static async Task<IResult> GetReview(long id, HttpContext ctx, DtpDbContext db, PlatformSettingsStore settingsStore)
+    {
+        var me = CurrentUser.Require(ctx);
+        var attempt = await db.Attempts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id);
+        if (attempt is null || (attempt.UserId != me.Id && !me.IsAdmin))
+        {
+            return ApiResults.NotFound("attempt_not_found", "实验尝试不存在");
+        }
+        if (attempt.Status is not (AttemptStatus.Completed or AttemptStatus.Failed or AttemptStatus.Expired or AttemptStatus.Cancelled))
+        {
+            return ApiResults.Conflict("attempt_not_finished", "实验结束后才能查看复盘");
+        }
+        if (!settingsStore.Load().ReviewEnabled)
+        {
+            return ApiResults.NotFound("review_disabled", "复盘功能未开启");
+        }
+
+        var version = await db.TaskVersions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == attempt.TaskVersionId);
+        if (version is null)
+        {
+            return ApiResults.NotFound("version_not_found", "实验版本信息缺失");
+        }
+        var manifest = version.Manifest.RootElement;
+        var taskGuide = ManifestGuideReader.ReadTaskGuide(manifest);
+        var review = ManifestGuideReader.ReadReview(manifest);
+        var decls = ManifestCheckpointReader.Read(manifest);
+        var rows = await db.CheckpointProgress.AsNoTracking()
+            .Where(c => c.AttemptId == id)
+            .OrderBy(c => c.Seq)
+            .ToListAsync();
+        var used = (await db.HintUsages.AsNoTracking()
+            .Where(h => h.AttemptId == id)
+            .Select(h => h.CheckpointId)
+            .ToListAsync()).ToHashSet();
+        var derived = ToJsonObject(attempt.DerivedParams);
+
+        var checkpoints = decls.Select(d =>
+        {
+            var row = rows.FirstOrDefault(r => r.CheckpointId == d.Id);
+            return new
+            {
+                id = d.Id,
+                title = d.Title,
+                weight = d.Weight,
+                status = (row?.Status ?? CheckStatus.Unmet).ToString().ToLowerInvariant(),
+                hintUsed = (row?.HintUsed ?? false) || used.Contains(d.Id),
+                guide = d.Guide is null
+                    ? null
+                    : new
+                    {
+                        goal = RenderOrNull(d.Guide.Goal, derived),
+                        how = RenderOrNull(d.Guide.How, derived),
+                        points = d.Guide.Points.Select(p => PlaceholderRenderer.Render(p, derived)).ToArray(),
+                    },
+            };
+        });
+
+        return Results.Json(new
+        {
+            attemptId = attempt.Id,
+            status = attempt.Status.ToString().ToLowerInvariant(),
+            completion = attempt.Completion,
+            endReason = attempt.EndReason,
+            knowledgePoints = version.KnowledgePoints,
+            guideEnabled = taskGuide.Enabled,
+            guide = new
+            {
+                enabled = taskGuide.Enabled,
+                background = RenderOrNull(taskGuide.Background, derived),
+                prerequisites = taskGuide.Prerequisites.Select(p => PlaceholderRenderer.Render(p, derived)).ToArray(),
+                goals = taskGuide.Goals.Select(g => PlaceholderRenderer.Render(g, derived)).ToArray(),
+            },
+            review = review is null
+                ? null
+                : new
+                {
+                    summary = RenderOrNull(review.Summary, derived),
+                    reference = RenderOrNull(review.Reference, derived),
+                    pitfalls = review.Pitfalls.Select(p => PlaceholderRenderer.Render(p, derived)).ToArray(),
+                },
+            checkpoints,
+        });
+    }
+
     internal static async Task<object> BuildProgressAsync(DtpDbContext db, Attempt attempt)
     {
         var version = await db.TaskVersions.AsNoTracking().FirstOrDefaultAsync(v => v.Id == attempt.TaskVersionId);
@@ -182,6 +298,9 @@ public static class AttemptProgressEndpoints
             ? new List<ManifestCheckpoint>()
             : ManifestCheckpointReader.Read(version.Manifest.RootElement);
         var byId = manifestCheckpoints.ToDictionary(c => c.Id, c => c);
+        var taskGuide = version is null
+            ? TaskGuideContent.Disabled
+            : ManifestGuideReader.ReadTaskGuide(version.Manifest.RootElement);
 
         var rows = await db.CheckpointProgress.AsNoTracking()
             .Where(c => c.AttemptId == attempt.Id)
@@ -193,6 +312,23 @@ public static class AttemptProgressEndpoints
             .ToListAsync();
         var used = usedIds.ToHashSet();
         var derived = ToJsonObject(attempt.DerivedParams);
+
+        object? GuideOf(ManifestCheckpoint? decl)
+        {
+            if (decl?.Guide is null) return null;
+            return new
+            {
+                goal = RenderOrNull(decl.Guide.Goal, derived),
+                how = RenderOrNull(decl.Guide.How, derived),
+                points = decl.Guide.Points.Select(p => PlaceholderRenderer.Render(p, derived)).ToArray(),
+            };
+        }
+
+        object HintLevelsOf(ManifestCheckpoint? decl)
+        {
+            var h = decl?.EffectiveHints ?? new HintSet(null, null, null);
+            return new { direction = h.Direction is not null, method = h.Method is not null, answer = h.Answer is not null };
+        }
 
         var checkpoints = new List<object>();
         var seen = new HashSet<string>();
@@ -210,6 +346,8 @@ public static class AttemptProgressEndpoints
                 contribution = row.Contribution,
                 hintUsed,
                 hasHint = decl?.Hint is not null,
+                hintLevels = HintLevelsOf(decl),
+                guide = GuideOf(decl),
                 // 提示文本仅在用户已确认查看后返回（01 F-05-03）
                 hint = hintUsed && decl?.Hint is not null ? PlaceholderRenderer.Render(decl.Hint, derived) : null,
             });
@@ -227,6 +365,8 @@ public static class AttemptProgressEndpoints
                 contribution = 0m,
                 hintUsed,
                 hasHint = decl.Hint is not null,
+                hintLevels = HintLevelsOf(decl),
+                guide = GuideOf(decl),
                 hint = hintUsed && decl.Hint is not null ? PlaceholderRenderer.Render(decl.Hint, derived) : null,
             });
         }
@@ -245,6 +385,13 @@ public static class AttemptProgressEndpoints
             hintPenalty = attempt.HintPenalty,
             completionUpdatedAt = attempt.CompletionUpdatedAt,
             deadlineAt = attempt.DeadlineAt,
+            guide = new
+            {
+                enabled = taskGuide.Enabled,
+                background = RenderOrNull(taskGuide.Background, derived),
+                prerequisites = taskGuide.Prerequisites.Select(p => PlaceholderRenderer.Render(p, derived)).ToArray(),
+                goals = taskGuide.Goals.Select(g => PlaceholderRenderer.Render(g, derived)).ToArray(),
+            },
             checkpoints,
             lastEvaluation = latestRun is null
                 ? null
@@ -258,6 +405,9 @@ public static class AttemptProgressEndpoints
                 },
         };
     }
+
+    private static string? RenderOrNull(string? text, JsonObject derived) =>
+        text is null ? null : PlaceholderRenderer.Render(text, derived);
 
     internal static JsonObject ToJsonObject(System.Text.Json.JsonDocument document)
     {

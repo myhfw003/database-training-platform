@@ -32,8 +32,36 @@ injections:
     at: prep
     role: primary
     file: files/injections/drop-table.sql
+guide:
+  enabled: true
+  background: "orders 表被 DROP 删除了，需要重建表结构并恢复全部数据。"
+  prerequisites:
+    - "逻辑备份 mysqldump 包含 CREATE TABLE 与 INSERT"
+    - "binlog 解析"
+    - "表的 DDL 重建"
+  goals:
+    - "能重建 orders 表结构"
+    - "能把全部数据恢复进表"
+    - "能校验行数与金额合计一致"
+  review:
+    summary: "逻辑备份 /workspace/backup/database.sql 通常同时包含 CREATE TABLE 与 INSERT，直接 SOURCE 即可重建表并灌入数据；若表结构需要手写，则按备份中的 DDL 重建后再导入数据。"
+    reference: "SOURCE /workspace/backup/database.sql;\nSELECT COUNT(*), SUM(amount) FROM orders;"
+    pitfalls:
+      - "DROP 会连表结构一起删，恢复时需要先有表"
+      - "先确认备份里是否包含 CREATE TABLE"
+      - "恢复后核对行数与金额"
 checkpoints:
   - id: table-intact
+    guide:
+      goal: "重新创建订单表"
+      how: "从备份恢复表结构或手写 CREATE TABLE 重建 orders"
+      points:
+        - "备份文件在 /workspace/backup/database.sql"
+        - "字段与备份保持一致"
+    hints:
+      direction: "表被 DROP 了，先让 orders 重新存在，再考虑灌数据"
+      method: "SOURCE /workspace/backup/database.sql  -- 若备份含表结构\n-- 或按备份 DDL 手写 CREATE TABLE orders (...)"
+      answer: "CREATE TABLE orders (id INT PRIMARY KEY, customer_name VARCHAR(50) NOT NULL, status VARCHAR(20) NOT NULL, amount DECIMAL(10,2) NOT NULL, created_at DATETIME NOT NULL);"
     title: "订单表已重新创建"
     weight: 1
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: 1
   - id: row-count
+    guide:
+      goal: "恢复订单行数"
+      how: "把备份中的 INSERT 数据导入 orders"
+      points:
+        - "备份包含数据时 SOURCE 即可"
+        - "也可解析 binlog 重放"
+    hints:
+      direction: "表建好后，把备份或 binlog 里的 INSERT 灌进去"
+      method: "SOURCE /workspace/backup/database.sql;"
+      answer: "mysql -uroot training < /workspace/backup/database.sql;  -- 或在 SQL 窗口执行 SOURCE /workspace/backup/database.sql;"
     title: "订单行数恢复到故障前"
     weight: 2
     hint: "先用建表语句恢复结构，再从 binlog 或备份导入数据"
@@ -55,6 +93,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: amount-sum
+    guide:
+      goal: "校验金额合计一致"
+      how: "对比恢复后的 COUNT 与 SUM"
+      points:
+        - "和备份基准一致"
+        - "行数、金额都要核对"
+    hints:
+      direction: "恢复后核对行数与金额，确认没有漏数据"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "SELECT COUNT(*), SUM(amount) FROM orders; 结果与故障前备份一致。"
     title: "订单金额合计一致"
     weight: 2
     validator:

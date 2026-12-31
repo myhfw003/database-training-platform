@@ -16,8 +16,36 @@ init:
       - files/init/01-schema.sql
 
     timeoutSeconds: 60
+guide:
+  enabled: true
+  background: "需要为只读应用创建最小权限账号 app_ro：只能读 orders 表，不能删除数据，也看不到 secrets 表。"
+  prerequisites:
+    - "CREATE USER / GRANT / REVOKE"
+    - "表级权限与库级权限区别"
+    - "FLUSH PRIVILEGES"
+  goals:
+    - "能创建只读用户 app_ro"
+    - "能只授予 orders 表的 SELECT 权限"
+    - "能确认该用户无 DELETE 权限且不能访问 secrets"
+  review:
+    summary: "CREATE USER 'app_ro'@'%' IDENTIFIED BY '...'；只 GRANT SELECT ON training.orders TO 'app_ro'@'%'，不要授予库级 ALL 或 DELETE，也不需要访问 secrets；最后 FLUSH PRIVILEGES 并用 SHOW GRANTS 验证。"
+    reference: "CREATE USER 'app_ro'@'%' IDENTIFIED BY 'Readonly#2026';\nGRANT SELECT ON training.orders TO 'app_ro'@'%';\nFLUSH PRIVILEGES;\nSHOW GRANTS FOR 'app_ro'@'%';"
+    pitfalls:
+      - "权限粒度越细越好，只授需要的那张表"
+      - "不要给 ALL PRIVILEGES 或 *.*"
+      - "确认没有 DELETE 且无法访问 secrets"
 checkpoints:
   - id: user-created
+    guide:
+      goal: "创建只读账号 app_ro"
+      how: "用 CREATE USER 创建 app_ro@'%'"
+      points:
+        - "密码满足复杂度"
+        - "主机用 '%' 便于任意来源连接"
+    hints:
+      direction: "先创建用户，注意只创建账号、暂不授权"
+      method: "CREATE USER 'app_ro'@'%' IDENTIFIED BY 'Readonly#2026';"
+      answer: "CREATE USER 'app_ro'@'%' IDENTIFIED BY 'Readonly#2026';"
     title: "只读账号 app_ro 已创建"
     weight: 1
     validator:
@@ -28,6 +56,16 @@ checkpoints:
         operator: equals
         value: 1
   - id: select-orders
+    guide:
+      goal: "app_ro 拥有 orders 表的 SELECT 权限"
+      how: "只对 training.orders 授予 SELECT"
+      points:
+        - "用表级授权而不是库级"
+        - "GRANT SELECT ON training.orders"
+    hints:
+      direction: "把这个用户需要的权限限制到 orders 这一张表、只给 SELECT"
+      method: "GRANT SELECT ON training.orders TO 'app_ro'@'%';"
+      answer: "GRANT SELECT ON training.orders TO 'app_ro'@'%'; FLUSH PRIVILEGES;"
     title: "app_ro 拥有 orders 表的 SELECT 权限"
     weight: 2
     validator:
@@ -38,6 +76,16 @@ checkpoints:
         operator: equals
         value: 1
   - id: no-delete
+    guide:
+      goal: "app_ro 没有 orders 表的 DELETE 权限"
+      how: "确认授权里没有 DELETE/ALL"
+      points:
+        - "SHOW GRANTS 核对"
+        - "不可授予 ALL PRIVILEGES"
+    hints:
+      direction: "检查一下有没有不小心给了 DELETE 或 ALL 权限"
+      method: "SHOW GRANTS FOR 'app_ro'@'%';"
+      answer: "SHOW GRANTS FOR 'app_ro'@'%'; 只应出现 SELECT ON training.orders，若含 DELETE/ALL 则 REVOKE。"
     title: "app_ro 没有 orders 表的 DELETE 权限"
     weight: 2
     validator:
@@ -48,6 +96,16 @@ checkpoints:
         operator: equals
         value: 0
   - id: no-secrets
+    guide:
+      goal: "app_ro 无法访问 secrets 表"
+      how: "不要授予 secrets 表或整库的权限"
+      points:
+        - "只授权 training.orders"
+        - "库级 SELECT 会暴露 secrets"
+    hints:
+      direction: "确保授权范围不含 secrets 表，更不要授整库权限"
+      method: "SHOW GRANTS FOR 'app_ro'@'%';"
+      answer: "SHOW GRANTS FOR 'app_ro'@'%'; 不应出现 secrets 或 ON training.* 的授权。"
     title: "app_ro 无法访问 secrets 表"
     weight: 1
     validator:

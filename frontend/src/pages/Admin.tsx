@@ -150,6 +150,9 @@ type Settings = {
   workerConcurrency: number;
   retentionMinutes: number;
   packageReviewRequired: boolean;
+  studyGuideEnabled: boolean;
+  onboardingEnabled: boolean;
+  reviewEnabled: boolean;
   imageWhitelist: string[];
   updatedAt: string | null;
 };
@@ -161,6 +164,9 @@ export function AdminSettingsPage() {
   const [workerConcurrency, setWorkerConcurrency] = useState(5);
   const [retentionMinutes, setRetentionMinutes] = useState(180);
   const [packageReviewRequired, setPackageReviewRequired] = useState(true);
+  const [studyGuideEnabled, setStudyGuideEnabled] = useState(true);
+  const [onboardingEnabled, setOnboardingEnabled] = useState(true);
+  const [reviewEnabled, setReviewEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -171,6 +177,9 @@ export function AdminSettingsPage() {
       setWorkerConcurrency(data.workerConcurrency);
       setRetentionMinutes(data.retentionMinutes);
       setPackageReviewRequired(data.packageReviewRequired);
+      setStudyGuideEnabled(data.studyGuideEnabled);
+      setOnboardingEnabled(data.onboardingEnabled);
+      setReviewEnabled(data.reviewEnabled);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败');
     }
@@ -188,7 +197,10 @@ export function AdminSettingsPage() {
       onOk: async () => {
         setSaving(true);
         try {
-          await putJson('/api/v1/admin/settings', { allowCustomCheck, workerConcurrency, retentionMinutes, packageReviewRequired });
+          await putJson('/api/v1/admin/settings', {
+            allowCustomCheck, workerConcurrency, retentionMinutes, packageReviewRequired,
+            studyGuideEnabled, onboardingEnabled, reviewEnabled,
+          });
           message.success('已保存');
           await load();
         } catch (e) {
@@ -235,6 +247,15 @@ export function AdminSettingsPage() {
               </Form.Item>
               <Form.Item label="上传任务包需管理员审核" extra="开启后，用户上传的版本须先通过试运行（100%）并由管理员在“实验包列表”中审核通过，作者才能发布">
                 <Switch checked={packageReviewRequired} onChange={setPackageReviewRequired} />
+              </Form.Item>
+              <Form.Item label="实验分步引导与分级提示" extra="关闭后工作区不显示分步引导面板与提示按钮；单个实验仍可在任务包 guide.enabled 中单独关闭">
+                <Switch checked={studyGuideEnabled} onChange={setStudyGuideEnabled} />
+              </Form.Item>
+              <Form.Item label="首次登录新手引导" extra="关闭后新用户登录不再自动弹出平台使用引导">
+                <Switch checked={onboardingEnabled} onChange={setOnboardingEnabled} />
+              </Form.Item>
+              <Form.Item label="完成后复盘区" extra="关闭后完成记录页不展示复盘（知识点小结、参考答案要点、常见踩坑）">
+                <Switch checked={reviewEnabled} onChange={setReviewEnabled} />
               </Form.Item>
               <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
             </Form>

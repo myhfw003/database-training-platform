@@ -48,7 +48,7 @@ public class ManifestProjectorTests
         var (checkpoints, stages) = ManifestProjector.Project(doc.RootElement);
 
         Assert.Equal(2, checkpoints.Count);
-        Assert.Equal(new ManifestProjector.CheckpointView("backup-file-exists", "备份文件已生成", 0.25m, "backup", true), checkpoints[0]);
+        Assert.Equal(new ManifestProjector.CheckpointView("backup-file-exists", "备份文件已生成", 0.25m, "backup", true, null, false, true, false), checkpoints[0]);
         Assert.Equal(new ManifestProjector.CheckpointView("row-count-restored", "订单数据已恢复", 0.75m, "verify", false), checkpoints[1]);
         Assert.Equal([new ManifestProjector.StageView("backup", "备份与恢复"), new ManifestProjector.StageView("verify", "验证")], stages);
     }
@@ -81,6 +81,55 @@ public class ManifestProjectorTests
         var (checkpoints, stages) = ManifestProjector.Project(doc.RootElement);
         Assert.Empty(checkpoints);
         Assert.Empty(stages);
+    }
+
+    [Fact]
+    public void Project_exposes_guide_and_hint_level_availability_without_hint_text()
+    {
+        using var doc = JsonDocument.Parse("""
+        {
+          "guide": {
+            "background": "订单库被误删，需要恢复。",
+            "prerequisites": ["了解 mysqldump"],
+            "goals": ["完成一次逻辑备份与恢复"],
+            "review": { "summary": "复盘小结", "reference": "参考要点", "pitfalls": ["忘记加 WHERE"] }
+          },
+          "checkpoints": [{
+            "id": "c1", "title": "备份文件存在", "weight": 1,
+            "guide": { "goal": "生成备份文件", "how": "在 /workspace/backup 下执行 mysqldump", "points": ["使用 --single-transaction"] },
+            "hints": { "direction": "方向提示文本", "method": "方法提示文本", "answer": "答案文本" }
+          }]
+        }
+        """);
+        var (checkpoints, _) = ManifestProjector.Project(doc.RootElement);
+        var guide = ManifestProjector.ProjectGuide(doc.RootElement);
+        var cp = Assert.Single(checkpoints);
+        Assert.Equal("生成备份文件", cp.Guide?.Goal);
+        Assert.Contains("mysqldump", cp.Guide?.How);
+        Assert.True(cp.HasHint);
+        Assert.True(cp.HasDirectionHint);
+        Assert.True(cp.HasMethodHint);
+        Assert.True(cp.HasAnswerHint);
+        Assert.True(guide.Enabled);
+        Assert.Equal(["了解 mysqldump"], guide.Prerequisites);
+        Assert.Equal(["完成一次逻辑备份与恢复"], guide.Goals);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(new { checkpoints, guide });
+        Assert.DoesNotContain("方向提示文本", json);
+        Assert.DoesNotContain("方法提示文本", json);
+        Assert.DoesNotContain("答案文本", json);
+        Assert.DoesNotContain("复盘小结", json);
+        Assert.DoesNotContain("参考要点", json);
+    }
+
+    [Fact]
+    public void Guide_can_be_disabled_and_missing_guide_is_disabled()
+    {
+        using var doc = JsonDocument.Parse("""{"guide":{"enabled":false,"goals":["g"]}}""");
+        Assert.False(ManifestProjector.ProjectGuide(doc.RootElement).Enabled);
+        using var empty = JsonDocument.Parse("{}");
+        Assert.False(ManifestProjector.ProjectGuide(empty.RootElement).Enabled);
+        Assert.Empty(ManifestProjector.ProjectGuide(empty.RootElement).Goals);
     }
 
     [Fact]

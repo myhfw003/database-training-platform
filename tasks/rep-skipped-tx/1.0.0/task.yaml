@@ -31,8 +31,36 @@ injections:
     role: replica
     params:
       count: 1
+guide:
+  enabled: true
+  background: "从库跳过了事务导致数据不一致，需要修复复制状态并让从库数据追平。"
+  prerequisites:
+    - "SHOW REPLICA STATUS 查看错误与跳过事务"
+    - "START REPLICA"
+    - "拓扑视图“重建从库”"
+  goals:
+    - "能识别从库复制异常或跳过事务"
+    - "能恢复复制并让从库数据与主库一致"
+    - "能校验行数与金额合计"
+  review:
+    summary: "先 SHOW REPLICA STATUS 确认为何不同步（线程停止或事务被跳过）；若仅线程停止可 START REPLICA，若数据已缺失则在拓扑视图「重建从库」，最后对比主从 COUNT/SUM。"
+    reference: "SHOW REPLICA STATUS\\G\nSTART REPLICA;\n-- 数据仍不一致时：拓扑视图 → replica → 重建从库"
+    pitfalls:
+      - "先看 Last_SQL_Error 与 Replica_SQL_Running"
+      - "跳过事务后数据不会自愈"
+      - "必要时重建从库以恢复一致"
 checkpoints:
   - id: replication-healthy
+    guide:
+      goal: "复制延迟在阈值内且 IO/SQL 线程运行"
+      how: "检查并启动复制线程"
+      points:
+        - "SHOW REPLICA STATUS 看状态"
+        - "START REPLICA 启动线程"
+    hints:
+      direction: "先看复制的 SQL 线程是不是停了，再启动它"
+      method: "START REPLICA;"
+      answer: "START REPLICA; 后 SHOW REPLICA STATUS\\G 确认两个线程 Yes 且延迟已追平。"
     title: "复制延迟在阈值内且 IO/SQL 线程运行"
     weight: 2
     validator:
@@ -41,6 +69,16 @@ checkpoints:
       maxLagSeconds: 15
       mustHaveIoRunning: true
   - id: replica-consistent
+    guide:
+      goal: "从库订单数据与主库一致"
+      how: "数据缺失时在拓扑视图重建从库"
+      points:
+        - "单纯重启复制无法补回跳过的事务"
+        - "重建从库会全量重同步"
+    hints:
+      direction: "如果跳过的事务已经导致数据少了，重启复制补不回来，得重建从库"
+      method: "拓扑视图 → replica → 重建从库"
+      answer: "切到拓扑视图点击 replica 的「重建从库」，同步完成后在主从执行 SELECT COUNT(*) FROM orders; 对比。"
     title: "从库订单数据与主库一致"
     weight: 2
     validator:
@@ -51,6 +89,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: replica-sum
+    guide:
+      goal: "从库金额合计一致"
+      how: "对比主从 SUM(amount)"
+      points:
+        - "重建后确认金额一致"
+        - "与行数一起核对"
+    hints:
+      direction: "重建完成后核对两边金额合计"
+      method: "SELECT SUM(amount) FROM orders;"
+      answer: "主从分别执行 SELECT SUM(amount) FROM orders; 结果一致。"
     title: "从库订单金额合计一致"
     weight: 1
     validator:

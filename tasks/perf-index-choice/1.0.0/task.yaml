@@ -20,8 +20,36 @@ seedData:
   - role: primary
     file: files/seed/orders.yaml
     timeoutSeconds: 120
+guide:
+  enabled: true
+  background: "慢查询需要优化，为 orders 的过滤与排序列设计合适的联合索引。"
+  prerequisites:
+    - "B+ 树索引与最左前缀原则"
+    - "联合索引列顺序"
+    - "EXPLAIN 分析执行计划"
+  goals:
+    - "能根据 WHERE 与 ORDER BY 选择索引列顺序"
+    - "能建立包含多列且最左列为 status 的联合索引"
+    - "能确认数据未被误删"
+  review:
+    summary: "查询按 status 过滤、按 created_at 排序，应建立联合索引 (status, created_at)：等值列在前、排序列在后，符合最左前缀原则。"
+    reference: "CREATE INDEX idx_orders_status_created ON orders(status, created_at);\nEXPLAIN SELECT id, amount FROM orders WHERE status = 'paid' ORDER BY created_at DESC LIMIT 20;"
+    pitfalls:
+      - "联合索引列顺序很重要：等值过滤列放前面"
+      - "不要给每一列单独建索引"
+      - "建完用 EXPLAIN 看是否走索引"
 checkpoints:
   - id: composite-index
+    guide:
+      goal: "建立包含多列的联合索引"
+      how: "在 orders 上创建 (status, created_at) 联合索引"
+      points:
+        - "过滤列与排序列组合成一个索引"
+        - "列顺序按查询条件确定"
+    hints:
+      direction: "查询同时涉及条件和排序两列，试着把它们放进一个联合索引"
+      method: "CREATE INDEX idx_orders_status_created ON orders(status, created_at);"
+      answer: "CREATE INDEX idx_orders_status_created ON orders(status, created_at);"
     title: "存在包含多列的联合索引"
     weight: 2
     validator:
@@ -32,6 +60,16 @@ checkpoints:
         operator: gte
         value: 1
   - id: leftmost-status
+    guide:
+      goal: "联合索引最左列为 status"
+      how: "确保联合索引的第一列是 status"
+      points:
+        - "最左前缀原则"
+        - "排序字段放后面"
+    hints:
+      direction: "联合索引的第一列应该是查询里做等值筛选的那一列"
+      method: "CREATE INDEX idx_orders_status_created ON orders(status, created_at);"
+      answer: "SHOW INDEX FROM orders; 确认索引第一列为 status，第二列为 created_at。"
     title: "联合索引最左列为 status"
     weight: 2
     validator:
@@ -42,6 +80,16 @@ checkpoints:
         operator: gte
         value: 1
   - id: data-intact
+    guide:
+      goal: "确认数据未被误删"
+      how: "建索引不改变数据，核对 orders 行数"
+      points:
+        - "CREATE INDEX 是 DDL，不动数据"
+        - "核对行数"
+    hints:
+      direction: "建索引不会删数据，但还是确认一下 orders 行数"
+      method: "SELECT COUNT(*) FROM orders;"
+      answer: "SELECT COUNT(*) FROM orders; 行数与之前一致。"
     title: "数据未被误删"
     weight: 1
     validator:

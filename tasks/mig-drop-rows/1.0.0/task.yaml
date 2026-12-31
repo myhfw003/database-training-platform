@@ -32,8 +32,36 @@ injections:
     params:
       table: orders
       rows: 5
+guide:
+  enabled: true
+  background: "从 PostgreSQL 迁移到 MySQL 后目标端少了行，需要补齐缺失的订单并保证 id 不重复。"
+  prerequisites:
+    - "源端与目标端数据比对"
+    - "递归 CTE 生成缺失 id"
+    - "INSERT ... ON DUPLICATE KEY UPDATE"
+  goals:
+    - "能对比出目标端缺失的 id"
+    - "能用 SQL 补齐 1..20 全部订单"
+    - "能校验 id 无缺失或重复、金额合计一致"
+  review:
+    summary: "目标端 orders 只有部分行。用递归 CTE 生成 1..20 的序列，与目标表现有 id 对比后补齐，使用 INSERT ... ON DUPLICATE KEY UPDATE 保证幂等。"
+    reference: "INSERT INTO orders (id, amount)\nWITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 20)\nSELECT n, n FROM seq\nON DUPLICATE KEY UPDATE amount = VALUES(amount);"
+    pitfalls:
+      - "目标端是 MySQL，可用递归 CTE + ON DUPLICATE KEY"
+      - "先 COUNT 目标端定位缺多少行"
+      - "补齐后核对 DISTINCT id 数量与金额合计"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "目标端行数恢复为 20"
+      how: "用递归 CTE 生成 1..20 并补齐缺失行"
+      points:
+        - "目标端是 MySQL 8"
+        - "使用 ON DUPLICATE KEY 保证已存在的行不报错"
+    hints:
+      direction: "目标端缺了若干 id，用一条 SQL 把 1 到 20 都写进去（重复的跳过）"
+      method: "INSERT INTO orders (id, amount) WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 20) SELECT n, n FROM seq ON DUPLICATE KEY UPDATE amount = VALUES(amount);"
+      answer: "INSERT INTO orders (id, amount) WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 20) SELECT n, n FROM seq ON DUPLICATE KEY UPDATE amount = VALUES(amount);"
     title: "目标端行数恢复为 20"
     weight: 2
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: 20
   - id: distinct-id
+    guide:
+      goal: "订单 id 无缺失或重复"
+      how: "统计目标端 id 数量与去重数量"
+      points:
+        - "COUNT(*) = COUNT(DISTINCT id) = 20"
+        - "检查是否有遗漏 id"
+    hints:
+      direction: "补完后确认 20 个 id 一个不少、一个不重"
+      method: "SELECT COUNT(*), COUNT(DISTINCT id) FROM orders;"
+      answer: "SELECT COUNT(*) AS total, COUNT(DISTINCT id) AS uniq FROM orders; 两者都应为 20。"
     title: "订单 id 没有缺失或重复"
     weight: 1
     validator:
@@ -54,6 +92,16 @@ checkpoints:
         operator: equals
         value: 20
   - id: amount-sum
+    guide:
+      goal: "金额合计一致"
+      how: "核对补齐后的金额合计与源端一致"
+      points:
+        - "源端金额与 id 相同"
+        - "可用 SUM(amount) 对比"
+    hints:
+      direction: "金额也要和源端对上，不能只补 id"
+      method: "SELECT SUM(amount) FROM orders;"
+      answer: "SELECT SUM(amount) FROM orders; 应等于 1+2+...+20 = 210。"
     title: "金额合计一致"
     weight: 2
     validator:

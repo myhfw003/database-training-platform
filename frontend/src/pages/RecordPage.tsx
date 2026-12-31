@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Alert, App, Button, Space, Spin, Tag } from 'antd';
-import { api, engineText, postJson, statusText, type AttemptInfo, type ProgressInfo } from '../api';
+import { api, engineText, postJson, statusText, type AttemptInfo, type ProgressInfo, type ReviewResponse } from '../api';
+import { useAuth } from '../App';
 import CompletionRing from '../components/CompletionRing';
 import PageHeader from '../components/PageHeader';
 
@@ -28,11 +29,13 @@ export default function RecordPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const id = Number(attemptId);
   const { message } = App.useApp();
+  const { features } = useAuth();
   const navigate = useNavigate();
   const [attempt, setAttempt] = useState<AttemptInfo | null>(null);
   const [progress, setProgress] = useState<ProgressInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [restarting, setRestarting] = useState(false);
+  const [review, setReview] = useState<ReviewResponse | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +58,22 @@ export default function RecordPage() {
       cancelled = true;
     };
   }, [id, message]);
+
+  useEffect(() => {
+    if (!features.reviewEnabled) return;
+    if (!attempt || !TERMINAL.has(attempt.status)) return;
+    let cancelled = false;
+    api<ReviewResponse>(`/api/v1/attempts/${id}/review`)
+      .then((r) => {
+        if (!cancelled) setReview(r);
+      })
+      .catch(() => {
+        if (!cancelled) setReview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, features.reviewEnabled, id]);
 
   const restart = async () => {
     if (!attempt?.task) return;
@@ -172,6 +191,11 @@ export default function RecordPage() {
                         <span style={{ fontSize: 13.5, fontWeight: 500 }}>{cp.title}</span>
                         {cp.hintUsed && <span className="pill warning">已用提示（系数 {progress?.hintPenalty ?? 0.5}）</span>}
                       </div>
+                      {review?.checkpoints.find((rc) => rc.id === cp.id)?.guide?.how && (
+                        <div style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 4, lineHeight: 1.6 }}>
+                          {review.checkpoints.find((rc) => rc.id === cp.id)!.guide!.how}
+                        </div>
+                      )}
                       <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
                         权重 {cp.weight} · 贡献 {Number(cp.contribution).toFixed(1)} 分
                       </div>
@@ -187,6 +211,73 @@ export default function RecordPage() {
               )}
             </div>
           </section>
+
+          {review && (review.review || review.guide.prerequisites.length > 0 || review.guide.goals.length > 0 || review.knowledgePoints.length > 0) && (
+            <section className="surface">
+              <div className="surface-head">
+                <h2 className="surface-title">复盘</h2>
+                {review.review?.reference && <span className="pill primary">含参考答案要点</span>}
+              </div>
+              <div className="surface-body" style={{ display: 'grid', gap: 16 }}>
+                {(review.guide.prerequisites.length > 0 || review.guide.goals.length > 0) && (
+                  <div className="guide-meta-grid">
+                    {review.guide.prerequisites.length > 0 && (
+                      <div>
+                        <div className="guide-meta-label">前置知识点</div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {review.guide.prerequisites.map((p) => (
+                            <span className="pill" key={p}>{p}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {review.guide.goals.length > 0 && (
+                      <div>
+                        <div className="guide-meta-label">学习目标</div>
+                        <ul className="guide-goals">
+                          {review.guide.goals.map((g) => (
+                            <li key={g}>{g}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {review.knowledgePoints.length > 0 && (
+                  <div>
+                    <div className="guide-meta-label">知识点</div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {review.knowledgePoints.map((k) => (
+                        <span className="pill" key={k}>{k}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {review.review?.summary && (
+                  <div>
+                    <div className="guide-meta-label">知识点小结</div>
+                    <div style={{ fontSize: 13, color: 'var(--text)', lineHeight: 1.8 }}>{review.review.summary}</div>
+                  </div>
+                )}
+                {review.review?.reference && (
+                  <div>
+                    <div className="guide-meta-label">参考答案要点</div>
+                    <pre className="terminal" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{review.review.reference}</pre>
+                  </div>
+                )}
+                {review.review && review.review.pitfalls.length > 0 && (
+                  <div>
+                    <div className="guide-meta-label">常见踩坑</div>
+                    <ul className="guide-goals" style={{ color: 'var(--text-2)' }}>
+                      {review.review.pitfalls.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           {attempt.status === 'completed' && (
             <section className="surface">

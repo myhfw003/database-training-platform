@@ -26,8 +26,36 @@ injections:
     role: primary
     params:
       holdSeconds: 20
+guide:
+  enabled: true
+  background: "orders 上的状态过滤查询很慢，需要为 status 列建立索引并确认走索引。"
+  prerequisites:
+    - "单列索引"
+    - "EXPLAIN 与 type/key 列"
+    - "索引对查询的影响"
+  goals:
+    - "能定位需要索引的过滤列"
+    - "能在 orders 上建立覆盖 status 的索引"
+    - "能确认数据未被误删"
+  review:
+    summary: "为 orders.status 建立索引（可单列或与 created_at 组成联合索引），执行 EXPLAIN 确认 key 命中该索引且 type 不是 ALL。"
+    reference: "CREATE INDEX idx_orders_status ON orders(status);\nEXPLAIN SELECT id, amount FROM orders WHERE status = 'paid';"
+    pitfalls:
+      - "索引的列应是 WHERE 中用到的列"
+      - "建索引后检查 EXPLAIN 的 key 列"
+      - "不要删除表里的数据"
 checkpoints:
   - id: index-exists
+    guide:
+      goal: "在 orders 上建立非主键索引"
+      how: "CREATE INDEX 为过滤列建索引"
+      points:
+        - "索引名可自定义"
+        - "确认不是主键索引"
+    hints:
+      direction: "慢查询缺少索引，先给过滤列建一个普通索引"
+      method: "CREATE INDEX idx_orders_status ON orders(status);"
+      answer: "CREATE INDEX idx_orders_status ON orders(status);"
     title: "orders 表上已建立非主键索引"
     weight: 2
     validator:
@@ -38,6 +66,16 @@ checkpoints:
         operator: gte
         value: 1
   - id: status-index
+    guide:
+      goal: "索引覆盖 status 列"
+      how: "确认索引列包含 status"
+      points:
+        - "用 SHOW INDEX 查看索引列"
+        - "可用联合索引 (status, created_at)"
+    hints:
+      direction: "查一下建好的索引包含的列是不是 status"
+      method: "SHOW INDEX FROM orders;"
+      answer: "SHOW INDEX FROM orders; 应看到 status 列出现在非 PRIMARY 索引中。"
     title: "索引覆盖 status 列"
     weight: 2
     validator:
@@ -48,6 +86,16 @@ checkpoints:
         operator: gte
         value: 1
   - id: data-intact
+    guide:
+      goal: "数据未被误删"
+      how: "核对 orders 行数"
+      points:
+        - "建索引不改数据"
+        - "确认没有误操作 DELETE"
+    hints:
+      direction: "优化查询时不要把数据删掉，核对行数"
+      method: "SELECT COUNT(*) FROM orders;"
+      answer: "SELECT COUNT(*) FROM orders; 与优化前一致。"
     title: "数据未被误删"
     weight: 1
     validator:

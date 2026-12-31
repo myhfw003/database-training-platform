@@ -31,8 +31,36 @@ injections:
     role: replica
     params:
       lagSeconds: 15
+guide:
+  enabled: true
+  background: "MySQL 主从复制延迟过大，需要定位原因并把延迟恢复到阈值内。"
+  prerequisites:
+    - "SHOW REPLICA STATUS 字段含义（Seconds_Behind_Source、SQL_Delay）"
+    - "复制线程启停"
+    - "CHANGE REPLICATION SOURCE TO"
+  goals:
+    - "能通过 SHOW REPLICA STATUS 定位延迟来源"
+    - "能关闭人为延迟并恢复复制"
+    - "能确认从库与主库数据一致"
+  review:
+    summary: "从库被人为设置了 SOURCE_DELAY（SQL_Delay），需要 STOP REPLICA SQL_THREAD、CHANGE REPLICATION SOURCE TO SOURCE_DELAY=0、START REPLICA SQL_THREAD，再用 SHOW REPLICA STATUS 确认延迟归零。"
+    reference: "STOP REPLICA SQL_THREAD;\nCHANGE REPLICATION SOURCE TO SOURCE_DELAY = 0;\nSTART REPLICA SQL_THREAD;\nSHOW REPLICA STATUS\\G"
+    pitfalls:
+      - "先看 SHOW REPLICA STATUS 里的 SQL_Delay 与 Seconds_Behind_Source"
+      - "改延迟前先停 SQL 线程"
+      - "恢复后确认 IO/SQL 线程均为 Running"
 checkpoints:
   - id: replication-healthy
+    guide:
+      goal: "复制延迟在阈值内且 IO/SQL 线程运行"
+      how: "清除从库延迟配置并恢复复制线程"
+      points:
+        - "查 SHOW REPLICA STATUS 看 SQL_Delay"
+        - "STOP/START REPLICA SQL_THREAD 并 SOURCE_DELAY=0"
+    hints:
+      direction: "延迟不是网络问题，看看从库是不是被配置了人为延迟"
+      method: "STOP REPLICA SQL_THREAD; CHANGE REPLICATION SOURCE TO SOURCE_DELAY = 0; START REPLICA SQL_THREAD;"
+      answer: "STOP REPLICA SQL_THREAD; CHANGE REPLICATION SOURCE TO SOURCE_DELAY = 0; START REPLICA SQL_THREAD; SHOW REPLICA STATUS\\G"
     title: "复制延迟在阈值内且 IO/SQL 线程运行"
     weight: 2
     validator:
@@ -41,6 +69,16 @@ checkpoints:
       maxLagSeconds: 5
       mustHaveIoRunning: true
   - id: replica-consistent
+    guide:
+      goal: "从库订单数据与主库一致"
+      how: "等复制追上后对比主从 orders 行数与金额"
+      points:
+        - "在主从分别执行 COUNT/SUM"
+        - "等待 Seconds_Behind_Source 归零后再对比"
+    hints:
+      direction: "延迟恢复后，等复制追上，再对比主库和从库的订单数据"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;  -- 分别在主库、从库执行"
+      answer: "在主库与从库分别执行 SELECT COUNT(*), SUM(amount) FROM orders; 结果一致，且 SHOW REPLICA STATUS 中延迟为 0。"
     title: "从库订单数据与主库一致"
     weight: 2
     validator:

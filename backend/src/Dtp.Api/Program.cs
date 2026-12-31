@@ -297,6 +297,7 @@ app.MapPublishingQueryEndpoints();
 app.MapAttemptEndpoints();
 app.MapAttemptTopologyEndpoints();
 app.MapAttemptProgressEndpoints();
+app.MapFeatureEndpoints();
 app.MapErEndpoints();
 app.MapPackageEndpoints();
 app.MapInternalEndpoints();

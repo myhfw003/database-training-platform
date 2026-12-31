@@ -32,8 +32,36 @@ injections:
     params:
       table: events
       column: created_at
+guide:
+  enabled: true
+  background: "从 PostgreSQL 迁到 MySQL 时时间字段整体多了 8 小时（时区转换重复），需要把 events 的时间改回原值。"
+  prerequisites:
+    - "时区与 TIMESTAMP 存储语义"
+    - "DATE_SUB / CONVERT_TZ"
+    - "批量 UPDATE 修正时间列"
+  goals:
+    - "能判断时间偏移方向与幅度"
+    - "能把两条事件时间改回 00:00:00 与 12:00:00"
+    - "能用 EXPLAIN 或查询验证结果"
+  review:
+    summary: "目标端 created_at 比源端多 8 小时（12:00 与 20:00），执行 UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR) 即可整体回拨 8 小时。"
+    reference: "UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR);\nSELECT id, created_at FROM events ORDER BY id;"
+    pitfalls:
+      - "确认偏移方向：多了 8 小时要减 8 小时"
+      - "用一条 UPDATE 批量修正，不要逐行改"
+      - "修正后核对两条事件的时间值"
 checkpoints:
   - id: first-event-fixed
+    guide:
+      goal: "第一条事件时间恢复为 00:00:00"
+      how: "把 created_at 整体回拨 8 小时"
+      points:
+        - "目标端比源端多 8 小时"
+        - "用 DATE_SUB 统一减 8 小时"
+    hints:
+      direction: "第一条现在是 08:00，目标是 00:00，时间整体偏移了 8 小时"
+      method: "UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR);"
+      answer: "UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR);"
     title: "第一条事件时间恢复为 00:00:00"
     weight: 2
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: 1
   - id: second-event-fixed
+    guide:
+      goal: "第二条事件时间恢复为 12:00:00"
+      how: "同上统一回拨 8 小时"
+      points:
+        - "一条 UPDATE 会同时修正两条"
+        - "检查第二条确实是 12:00:00"
+    hints:
+      direction: "第二条现在是 20:00，同样减 8 小时即可"
+      method: "UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR);"
+      answer: "UPDATE events SET created_at = DATE_SUB(created_at, INTERVAL 8 HOUR); SELECT id, created_at FROM events ORDER BY id; 应为 00:00:00 与 12:00:00。"
     title: "第二条事件时间恢复为 12:00:00"
     weight: 2
     hint: "检查时区与 timestamp 类型语义，疑似整体偏移 8 小时"

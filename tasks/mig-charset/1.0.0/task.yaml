@@ -31,8 +31,36 @@ injections:
     role: target
     params:
       charset: latin1
+guide:
+  enabled: true
+  background: "从 PostgreSQL 迁移到 MySQL 后，中文出现乱码，需要修正字符集并用正确编码重新导入中文数据。"
+  prerequisites:
+    - "字符集与排序规则：utf8mb4 / latin1"
+    - "ALTER DATABASE / ALTER TABLE CONVERT TO CHARACTER SET"
+    - "源端原值重新导入"
+  goals:
+    - "能定位乱码来自库/表字符集不是 utf8mb4"
+    - "能把库、表改为 utf8mb4 并重新导入数据"
+    - "能验证中文可正确查询"
+  review:
+    summary: "目标端 MySQL 库和表使用 latin1 导致中文损坏。先 ALTER DATABASE / ALTER TABLE CONVERT TO CHARACTER SET utf8mb4，再从 PostgreSQL 源端重新导出/导入正确的中文数据，最后校验中文名称。"
+    reference: "ALTER DATABASE training CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;\nALTER TABLE customers CONVERT TO CHARACTER SET utf8mb4;\nDELETE FROM customers; INSERT INTO customers VALUES (1, '张三'), (2, '李四');"
+    pitfalls:
+      - "已损坏的乱码行无法靠改字符集恢复，必须从源端重导"
+      - "库级与表级字符集都要改"
+      - "客户端连接也要用 utf8mb4"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "目标端行数正确"
+      how: "恢复数据后确认 customers 行数与源端一致"
+      points:
+        - "迁移后应有 2 行"
+        - "改字符集不会丢行"
+    hints:
+      direction: "先把字符集改对，再重新导入中文行，最后看行数"
+      method: "SELECT COUNT(*) FROM customers;"
+      answer: "SELECT COUNT(*) FROM customers; 结果为 2。"
     title: "目标端行数正确"
     weight: 2
     validator:
@@ -43,6 +71,16 @@ checkpoints:
         operator: equals
         value: 2
   - id: chinese-ok
+    guide:
+      goal: "中文名称可正确查询"
+      how: "把库/表字符集改为 utf8mb4 并从源端重新导入中文"
+      points:
+        - "ALTER TABLE customers CONVERT TO CHARACTER SET utf8mb4"
+        - "乱码行需重新插入原值"
+    hints:
+      direction: "乱码值已经损坏，不能靠改连接修复，得从源端重新写入中文"
+      method: "ALTER DATABASE training CHARACTER SET utf8mb4;\nALTER TABLE customers CONVERT TO CHARACTER SET utf8mb4;\nDELETE FROM customers; INSERT INTO customers VALUES (1,'张三'),(2,'李四');"
+      answer: "ALTER DATABASE training CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; ALTER TABLE customers CONVERT TO CHARACTER SET utf8mb4; DELETE FROM customers; INSERT INTO customers VALUES (1, '张三'), (2, '李四');"
     title: "中文名称可正确查询"
     weight: 2
     hint: "检查目标库/表字符集，latin1 无法保存中文"

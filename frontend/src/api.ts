@@ -124,9 +124,35 @@ export type TaskCard = {
   my: MyStatus;
 };
 
+export type GuideContent = {
+  enabled: boolean;
+  background: string | null;
+  prerequisites: string[];
+  goals: string[];
+};
+
+export type CheckpointGuide = { goal: string | null; how: string | null; points: string[] };
+export type HintLevels = { direction: boolean; method: boolean; answer: boolean };
+export type HintLevel = 'direction' | 'method' | 'answer';
+
+export type FeatureFlags = {
+  onboardingEnabled: boolean;
+  studyGuideEnabled: boolean;
+  reviewEnabled: boolean;
+};
+
 export type TaskDetail = TaskCard & {
   knowledgePoints: string[];
-  checkpoints: { id: string; title: string; weight: number; stage: string | null; hasHint: boolean }[];
+  guide?: GuideContent;
+  checkpoints: {
+    id: string;
+    title: string;
+    weight: number;
+    stage: string | null;
+    hasHint: boolean;
+    guide?: CheckpointGuide | null;
+    hintLevels?: HintLevels;
+  }[];
   stages: { id: string; title: string }[];
 };
 
@@ -169,6 +195,7 @@ export type ProgressInfo = {
   hintPenalty: number;
   completionUpdatedAt: string | null;
   deadlineAt: string;
+  guide?: GuideContent;
   checkpoints: {
     id: string;
     title: string;
@@ -178,8 +205,38 @@ export type ProgressInfo = {
     hintUsed: boolean;
     hasHint: boolean;
     hint: string | null;
+    hintLevels?: HintLevels;
+    guide?: CheckpointGuide | null;
   }[];
   lastEvaluation: { seq: number; trigger: string; finishedAt: string; partial: boolean; error: string | null } | null;
+};
+
+export type HintResponse = {
+  checkpointId: string;
+  level: HintLevel;
+  hint: string;
+  hintUsed: boolean;
+  penaltyApplied: boolean;
+  hintPenalty: number;
+  completion: number;
+};
+
+export type ReviewResponse = {
+  attemptId: number;
+  status: string;
+  completion: number;
+  endReason: string | null;
+  knowledgePoints: string[];
+  guide: GuideContent;
+  review: { summary: string | null; reference: string | null; pitfalls: string[] } | null;
+  checkpoints: {
+    id: string;
+    title: string;
+    weight: number;
+    status: 'met' | 'unmet' | 'error';
+    hintUsed: boolean;
+    guide?: CheckpointGuide | null;
+  }[];
 };
 
 export type SqlExecResponse = {

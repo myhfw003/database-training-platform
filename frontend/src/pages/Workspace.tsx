@@ -4,9 +4,11 @@ import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
   Alert, App, Button, Card, Descriptions, List, Select, Space, Spin, Table, Tabs, Tag, Typography,
 } from 'antd';
+import { BulbOutlined } from '@ant-design/icons';
 import {
-  api, auth, engineText, postJson, statusText, type AttemptInfo, type ProgressInfo, type SqlExecResponse,
+  api, auth, engineText, postJson, statusText, type AttemptInfo, type HintLevel, type HintResponse, type ProgressInfo, type SqlExecResponse,
 } from '../api';
+import { useAuth } from '../App';
 import CompletionRing from '../components/CompletionRing';
 import SqlEditor from '../components/SqlEditor';
 import TerminalPane from '../components/TerminalPane';
@@ -58,6 +60,7 @@ export default function WorkspacePage() {
   const attemptId = Number(id);
   const navigate = useNavigate();
   const { message, modal } = App.useApp();
+  const { features } = useAuth();
 
   const [attempt, setAttempt] = useState<AttemptInfo | null>(null);
   const [progress, setProgress] = useState<ProgressInfo | null>(null);
@@ -86,6 +89,27 @@ export default function WorkspacePage() {
 
   // 工作区文件
   const [files, setFiles] = useState<FileEntry[]>([]);
+
+  // 分步引导：已查看的各级提示文本 / 折叠状态
+  const [hints, setHints] = useState<Record<string, Partial<Record<HintLevel, string>>>>({});
+  const [guideCollapsed, setGuideCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(`dtp-guide-collapsed-${attemptId}`) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleGuideCollapsed = () => {
+    setGuideCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(`dtp-guide-collapsed-${attemptId}`, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const controlContainer = async (role: string, action: 'start' | 'stop') => {
     try {
@@ -219,21 +243,32 @@ export default function WorkspacePage() {
     }
   };
 
-  const useHint = (checkpointId: string, title: string) => {
+  const levelLabel: Record<HintLevel, string> = { direction: '方向提示', method: '方法提示', answer: '参考答案' };
+
+  const fetchHint = async (checkpointId: string, level: HintLevel) => {
+    try {
+      const resp = await postJson<HintResponse>(`/api/v1/attempts/${attemptId}/hints/${checkpointId}?level=${level}`, {});
+      setHints((prev) => ({ ...prev, [checkpointId]: { ...prev[checkpointId], [level]: resp.hint } }));
+      if (resp.penaltyApplied) {
+        message.warning(`已查看${levelLabel[level]}，该检查点完成度按 ${resp.hintPenalty} 折减`);
+      }
+      await refresh();
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : '获取提示失败');
+    }
+  };
+
+  const useHint = (checkpointId: string, title: string, level: HintLevel = 'method', hintUsed = false) => {
+    if (level === 'direction' || hintUsed) {
+      void fetchHint(checkpointId, level);
+      return;
+    }
     modal.confirm({
-      title: `查看提示：${title}`,
-      content: '查看提示后该检查点的完成度贡献将按 0.5 系数折减，且不可撤销。确认查看？',
+      title: `查看${levelLabel[level]}：${title}`,
+      content: `查看${levelLabel[level]}后该检查点的完成度贡献将按 0.5 系数折减，且不可撤销。确认查看？`,
       okText: '确认查看',
       cancelText: '取消',
-      onOk: async () => {
-        try {
-          const resp = await postJson<{ hint: string; completion: number }>(`/api/v1/attempts/${attemptId}/hints/${checkpointId}`, {});
-          message.info(resp.hint);
-          refresh();
-        } catch (e) {
-          message.error(e instanceof Error ? e.message : '获取提示失败');
-        }
-      },
+      onOk: () => fetchHint(checkpointId, level),
     });
   };
 
@@ -391,12 +426,138 @@ export default function WorkspacePage() {
                     )}
                   </Space>
                   {progress?.lastEvaluation?.error && <Alert type="warning" showIcon message={progress.lastEvaluation.error} />}
+                  {features.studyGuideEnabled && progress?.guide?.enabled && (
+                    <div className="guide-panel">
+                      <div className="guide-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <BulbOutlined style={{ color: 'var(--primary)' }} />
+                          <span style={{ fontWeight: 600 }}>分步引导</span>
+                          <span className="section-count">{progress.checkpoints.length} 个步骤</span>
+                        </div>
+                        <Button size="small" type="text" onClick={toggleGuideCollapsed}>
+                          {guideCollapsed ? '展开引导' : '收起引导'}
+                        </Button>
+                      </div>
+                      {!guideCollapsed && (
+                        <>
+                          {progress.guide.background && <p className="guide-background">{progress.guide.background}</p>}
+                          {(progress.guide.prerequisites.length > 0 || progress.guide.goals.length > 0) && (
+                            <div className="guide-meta-grid">
+                              {progress.guide.prerequisites.length > 0 && (
+                                <div>
+                                  <div className="guide-meta-label">前置知识点</div>
+                                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    {progress.guide.prerequisites.map((p) => (
+                                      <span className="pill" key={p}>
+                                        {p}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {progress.guide.goals.length > 0 && (
+                                <div>
+                                  <div className="guide-meta-label">学习目标</div>
+                                  <ul className="guide-goals">
+                                    {progress.guide.goals.map((g) => (
+                                      <li key={g}>{g}</li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div className="guide-steps">
+                            {progress.checkpoints.map((cp, idx) => {
+                              const isDone = cp.status === 'met';
+                              const isCurrent = !isDone && progress.checkpoints.slice(0, idx).every((c) => c.status === 'met');
+                              const levels = cp.hintLevels ?? { direction: false, method: false, answer: false };
+                              const shown = hints[cp.id] ?? {};
+                              const g = cp.guide;
+                              return (
+                                <div key={cp.id} className={`guide-step${isDone ? ' done' : ''}${isCurrent ? ' current' : ''}`}>
+                                  <div className="guide-step-head">
+                                    <span className="checkpoint-idx">{String(idx + 1).padStart(2, '0')}</span>
+                                    <span className="guide-step-title">{cp.title}</span>
+                                    <span className={`pill${isDone ? ' success' : isCurrent ? ' primary' : ''}`}>
+                                      {isDone ? '已完成' : isCurrent ? '当前步骤' : '未开始'}
+                                    </span>
+                                  </div>
+                                  {g && (
+                                    <div className="guide-step-body">
+                                      {g.goal && (
+                                        <div>
+                                          <span className="guide-k">目标</span>
+                                          {g.goal}
+                                        </div>
+                                      )}
+                                      {g.how && (
+                                        <div>
+                                          <span className="guide-k">怎么做</span>
+                                          {g.how}
+                                        </div>
+                                      )}
+                                      {g.points.length > 0 && (
+                                        <div>
+                                          <span className="guide-k">要点</span>
+                                          <ul className="guide-goals">
+                                            {g.points.map((p) => (
+                                              <li key={p}>{p}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                  {cp.hasHint && (
+                                    <div className="guide-hints">
+                                      {(['direction', 'method', 'answer'] as HintLevel[]).map((level) => {
+                                        if (!levels[level]) return null;
+                                        const text =
+                                          shown[level] ?? (level === 'method' && cp.hintUsed && cp.hint ? cp.hint : undefined);
+                                        const label =
+                                          level === 'direction'
+                                            ? '方向提示（免费）'
+                                            : level === 'method'
+                                              ? '方法提示（折减）'
+                                              : '参考答案（折减）';
+                                        return (
+                                          <div key={level} className="guide-hint-row">
+                                            {text ? (
+                                              <div className="guide-hint-text">
+                                                <span className="guide-k">
+                                                  {level === 'direction' ? '方向' : level === 'method' ? '方法' : '答案'}
+                                                </span>
+                                                {text}
+                                              </div>
+                                            ) : (
+                                              <Button
+                                                size="small"
+                                                disabled={!operable}
+                                                onClick={() => useHint(cp.id, cp.title, level, cp.hintUsed)}
+                                              >
+                                                {cp.hintUsed && level !== 'direction' ? label.replace('（折减）', '') : label}
+                                              </Button>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <List
                     dataSource={progress?.checkpoints ?? []}
                     renderItem={(cp) => (
                       <List.Item
                         actions={[
-                          cp.hintUsed ? (
+                          features.studyGuideEnabled && progress?.guide?.enabled ? null : cp.hintUsed ? (
                             <Typography.Text key="hint" type="secondary" style={{ maxWidth: 420 }}>
                               提示：{cp.hint}
                             </Typography.Text>

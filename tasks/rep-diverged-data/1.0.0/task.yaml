@@ -32,8 +32,36 @@ injections:
     params:
       table: orders
       rows: 5
+guide:
+  enabled: true
+  background: "主从数据出现分叉：从库缺行或内容不一致，需要恢复复制健康并让从库与主库数据一致。"
+  prerequisites:
+    - "主从一致性检查（pt-table-checksum 思路）"
+    - "拓扑视图“重建从库”"
+    - "SHOW REPLICA STATUS"
+  goals:
+    - "能判断复制线程状态与延迟"
+    - "能通过重建从库或补齐数据消除分叉"
+    - "能校验从库与主库行数、金额一致"
+  review:
+    summary: "先 SHOW REPLICA STATUS 确认 IO/SQL 线程运行；数据已分叉时最稳妥是在工作区「拓扑视图」点击从库的「重建从库」，等待重新同步后再核对主从 COUNT/SUM。"
+    reference: "SHOW REPLICA STATUS\\G\n-- 拓扑视图 → replica → 重建从库\nSELECT COUNT(*), SUM(amount) FROM orders;  -- 主从对比"
+    pitfalls:
+      - "先确认是线程停止还是数据分叉"
+      - "分叉后单纯重启复制不会修复已有数据"
+      - "重建从库会重新拉取全量数据"
 checkpoints:
   - id: replication-healthy
+    guide:
+      goal: "复制延迟在阈值内且 IO/SQL 线程运行"
+      how: "查看 SHOW REPLICA STATUS 并确保线程运行"
+      points:
+        - "两个线程都要 Yes"
+        - "延迟在阈值内"
+    hints:
+      direction: "先确认复制线程是否正常，再处理数据不一致"
+      method: "SHOW REPLICA STATUS\\G;  -- 必要时 START REPLICA;"
+      answer: "SHOW REPLICA STATUS\\G 确认 Replica_IO_Running、Replica_SQL_Running 均为 Yes；若为 No 则 START REPLICA;"
     title: "复制延迟在阈值内且 IO/SQL 线程运行"
     weight: 2
     validator:
@@ -42,6 +70,16 @@ checkpoints:
       maxLagSeconds: 15
       mustHaveIoRunning: true
   - id: replica-consistent
+    guide:
+      goal: "从库订单数据与主库一致"
+      how: "在拓扑视图重建从库或补齐分叉数据"
+      points:
+        - "拓扑视图里有重建从库动作"
+        - "重建后等待同步完成"
+    hints:
+      direction: "数据已经分叉，重启线程解决不了，考虑重建从库"
+      method: "拓扑视图 → replica → 重建从库"
+      answer: "切到拓扑视图点击 replica 的「重建从库」，等同步完成后对比主从 orders 行数。"
     title: "从库订单数据与主库一致"
     weight: 2
     validator:
@@ -52,6 +90,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: replica-sum
+    guide:
+      goal: "从库订单金额合计一致"
+      how: "对比主从 SUM(amount)"
+      points:
+        - "重建后统一对比"
+        - "确认数据完全一致"
+    hints:
+      direction: "重建完成后核对从库金额合计与主库一致"
+      method: "SELECT SUM(amount) FROM orders;"
+      answer: "主从分别执行 SELECT SUM(amount) FROM orders; 结果一致。"
     title: "从库订单金额合计一致"
     weight: 1
     validator:

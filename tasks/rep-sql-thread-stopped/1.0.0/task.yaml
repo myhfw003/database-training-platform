@@ -29,8 +29,36 @@ injections:
   - faultId: REP-SQL-THREAD-STOPPED
     at: prep
     role: replica
+guide:
+  enabled: true
+  background: "从库的 SQL 线程停了，主库数据没有同步过来，需要恢复复制线程并确认一致。"
+  prerequisites:
+    - "SHOW REPLICA STATUS 中 Replica_SQL_Running"
+    - "START REPLICA / START REPLICA SQL_THREAD"
+    - "主从一致性校验"
+  goals:
+    - "能看出 SQL 线程未运行"
+    - "能重新启动复制线程"
+    - "能确认从库数据追平主库"
+  review:
+    summary: "SHOW REPLICA STATUS 显示 Replica_SQL_Running=No，执行 START REPLICA（或 START REPLICA SQL_THREAD），再确认两个线程均 Running、延迟归零、数据一致。"
+    reference: "START REPLICA;\nSHOW REPLICA STATUS\\G\nSELECT COUNT(*), SUM(amount) FROM orders;  -- 主从对比"
+    pitfalls:
+      - "先看 Replica_SQL_Running 与 Last_SQL_Error"
+      - "START REPLICA 会同时启动 IO/SQL 线程"
+      - "恢复后对比主从数据"
 checkpoints:
   - id: replication-healthy
+    guide:
+      goal: "复制延迟在阈值内且 IO/SQL 线程运行"
+      how: "检查并启动停止的复制线程"
+      points:
+        - "SHOW REPLICA STATUS 看两个线程状态"
+        - "START REPLICA 启动"
+    hints:
+      direction: "从库不同步，先看 SHOW REPLICA STATUS 里 SQL 线程是不是 No，再启动它"
+      method: "START REPLICA;"
+      answer: "START REPLICA; 然后 SHOW REPLICA STATUS\\G 确认 Replica_IO_Running 与 Replica_SQL_Running 都是 Yes。"
     title: "复制延迟在阈值内且 IO/SQL 线程运行"
     weight: 2
     validator:
@@ -39,6 +67,16 @@ checkpoints:
       maxLagSeconds: 15
       mustHaveIoRunning: true
   - id: replica-consistent
+    guide:
+      goal: "从库订单数据与主库一致"
+      how: "复制恢复后对比主从 orders 行数与金额"
+      points:
+        - "在主从分别统计"
+        - "确认延迟为 0 后再对比"
+    hints:
+      direction: "线程起来后等复制追平，再对比主从的订单总数"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "分别在主库和从库执行 SELECT COUNT(*), SUM(amount) FROM orders; 结果应一致。"
     title: "从库订单数据与主库一致"
     weight: 2
     validator:
@@ -49,6 +87,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: replica-sum
+    guide:
+      goal: "从库订单金额合计一致"
+      how: "对比主从 SUM(amount)"
+      points:
+        - "使用同一查询"
+        - "结合行数一起确认"
+    hints:
+      direction: "再核对一次金额合计是否一致"
+      method: "SELECT SUM(amount) FROM orders;"
+      answer: "主库与从库分别执行 SELECT SUM(amount) FROM orders; 数值一致。"
     title: "从库订单金额合计一致"
     weight: 1
     validator:

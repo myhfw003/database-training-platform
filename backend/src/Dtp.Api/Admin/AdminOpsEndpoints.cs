@@ -57,6 +57,12 @@ public sealed class PlatformSettingsStore
         public int RetentionMinutes { get; set; } = 180;
         /// <summary>公测默认开启：作者上传的实验包版本须经管理员审核后才能发布。</summary>
         public bool PackageReviewRequired { get; set; } = true;
+        /// <summary>实验内分步引导与分级提示（04 §10）；任务包 guide.enabled=false 时对单个实验仍不显示。</summary>
+        public bool StudyGuideEnabled { get; set; } = true;
+        /// <summary>首次登录新手引导（平台怎么用）。</summary>
+        public bool OnboardingEnabled { get; set; } = true;
+        /// <summary>实验结束后复盘区（知识点小结 / 参考答案要点 / 常见踩坑）。</summary>
+        public bool ReviewEnabled { get; set; } = true;
         public DateTimeOffset? UpdatedAt { get; set; }
     }
 }
@@ -64,7 +70,9 @@ public sealed class PlatformSettingsStore
 /// <summary>管理员：平台配置、系统状态、全平台统计、下线实验包（09 A2–A4）。</summary>
 public static class AdminOpsEndpoints
 {
-    public sealed record UpdateSettingsRequest(bool? AllowCustomCheck, int? WorkerConcurrency, int? RetentionMinutes, bool? PackageReviewRequired);
+    public sealed record UpdateSettingsRequest(
+        bool? AllowCustomCheck, int? WorkerConcurrency, int? RetentionMinutes, bool? PackageReviewRequired,
+        bool? StudyGuideEnabled, bool? OnboardingEnabled, bool? ReviewEnabled);
 
     public static void MapAdminOpsEndpoints(this IEndpointRouteBuilder app)
     {
@@ -86,6 +94,9 @@ public static class AdminOpsEndpoints
             workerConcurrency = s.WorkerConcurrency,
             retentionMinutes = s.RetentionMinutes,
             packageReviewRequired = s.PackageReviewRequired,
+            studyGuideEnabled = s.StudyGuideEnabled,
+            onboardingEnabled = s.OnboardingEnabled,
+            reviewEnabled = s.ReviewEnabled,
             imageWhitelist = whitelist.Images,
             imageWhitelistReadonly = true,
             updatedAt = s.UpdatedAt,
@@ -109,6 +120,9 @@ public static class AdminOpsEndpoints
         if (req.WorkerConcurrency is { } wc2) s.WorkerConcurrency = wc2;
         if (req.RetentionMinutes is { } rm2) s.RetentionMinutes = rm2;
         if (req.PackageReviewRequired is { } pr) s.PackageReviewRequired = pr;
+        if (req.StudyGuideEnabled is { } sg) s.StudyGuideEnabled = sg;
+        if (req.OnboardingEnabled is { } ob) s.OnboardingEnabled = ob;
+        if (req.ReviewEnabled is { } rv) s.ReviewEnabled = rv;
         var now = DateTimeOffset.UtcNow;
         s.UpdatedAt = now;
         store.Save(s);
@@ -118,7 +132,11 @@ public static class AdminOpsEndpoints
             ActorUserId = me.Id,
             Action = "platform_settings_updated",
             TargetType = "platform_settings",
-            Detail = JsonDocument.Parse(JsonSerializer.Serialize(new { s.AllowCustomCheck, s.WorkerConcurrency, s.RetentionMinutes, s.PackageReviewRequired })),
+            Detail = JsonDocument.Parse(JsonSerializer.Serialize(new
+            {
+                s.AllowCustomCheck, s.WorkerConcurrency, s.RetentionMinutes, s.PackageReviewRequired,
+                s.StudyGuideEnabled, s.OnboardingEnabled, s.ReviewEnabled,
+            })),
         });
         await db.SaveChangesAsync();
         return Results.Json(new
@@ -127,6 +145,9 @@ public static class AdminOpsEndpoints
             workerConcurrency = s.WorkerConcurrency,
             retentionMinutes = s.RetentionMinutes,
             packageReviewRequired = s.PackageReviewRequired,
+            studyGuideEnabled = s.StudyGuideEnabled,
+            onboardingEnabled = s.OnboardingEnabled,
+            reviewEnabled = s.ReviewEnabled,
             updatedAt = s.UpdatedAt,
         });
     }

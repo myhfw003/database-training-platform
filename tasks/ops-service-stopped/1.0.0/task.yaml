@@ -26,8 +26,37 @@ injections:
     role: primary
     params:
       signal: TERM
+guide:
+  enabled: true
+  background: "数据库主库容器停了，需要恢复服务并确认数据完好。"
+  prerequisites:
+    - "容器/服务启停概念"
+    - "拓扑视图操作"
+    - "连接性验证"
+  goals:
+    - "能在拓扑视图启动 primary 容器"
+    - "能用 SQL 重新连上数据库"
+    - "能确认订单数据未受损"
+  review:
+    summary: "在工作区「拓扑视图」找到 primary 节点点击启动，等服务恢复后用 SELECT COUNT(*) FROM orders 验证可连接且数据完好。"
+    reference: "拓扑视图 → primary → 启动\nSELECT COUNT(*) FROM orders;"
+    pitfalls:
+      - "服务停止时 SQL 会报连接错误，这不是数据问题"
+      - "启动后等待几秒再重试连接"
+      - "确认数据条数没有被误删"
 checkpoints:
   - id: service-up
+    guide:
+      goal: "数据库服务可连接"
+      how: "在拓扑视图点击 primary 的启动按钮恢复服务"
+      points:
+        - "工作区顶部切换到「拓扑视图」"
+        - "找到 primary 节点并点击启动"
+        - "恢复后用 SELECT 1 验证连接"
+    hints:
+      direction: "数据库容器停了，SQL 连不上；去拓扑视图把 primary 重新启动"
+      method: "拓扑视图 → primary → 启动（无需 SQL）"
+      answer: "点击拓扑视图里 primary 的「启动」，等待状态变为运行中后执行 SELECT 1;"
     title: "数据库服务可连接"
     weight: 2
     validator:
@@ -35,6 +64,16 @@ checkpoints:
       role: primary
       check: mysql-ping
   - id: data-intact
+    guide:
+      goal: "确认订单数据完好"
+      how: "服务恢复后查询 orders 行数"
+      points:
+        - "执行 SELECT COUNT(*) FROM orders"
+        - "确认表可读且行数正常"
+    hints:
+      direction: "服务起来后，查一下 orders 还有多少数据"
+      method: "SELECT COUNT(*) FROM orders;"
+      answer: "SELECT COUNT(*) FROM orders; 行数与故障前一致即通过。"
     title: "订单数据完好"
     weight: 1
     validator:

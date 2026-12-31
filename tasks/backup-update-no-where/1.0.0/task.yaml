@@ -32,8 +32,36 @@ injections:
     at: prep
     role: primary
     file: files/injections/update-all-status.sql
+guide:
+  enabled: true
+  background: "一条没有 WHERE 的 UPDATE 把 orders 的 status 全改了，行数还在但值不对，需要从备份/binlog 恢复原值。"
+  prerequisites:
+    - "UPDATE 与 WHERE 条件"
+    - "从备份表回写数据（UPDATE ... JOIN）"
+    - "临时表用法"
+  goals:
+    - "能识别出只有值被误改、行数未变"
+    - "能把 status 从备份恢复到故障前"
+    - "能校验状态分布与金额合计"
+  review:
+    summary: "行数没变说明只是列值被覆盖。可把备份导入临时表，用 UPDATE orders o JOIN backup b ON o.id=b.id SET o.status=b.status 回写 status（必要时恢复其他列），再校验状态分布。"
+    reference: "CREATE TABLE orders_bak AS SELECT * FROM orders;  -- 动手前先备份当前状态\n-- 将备份导入临时表 backup_orders 后：\nUPDATE orders o JOIN backup_orders b ON o.id = b.id SET o.status = b.status;"
+    pitfalls:
+      - "行数正常不代表数据正常，重点是 status 被覆盖"
+      - "回写前先备份当前表"
+      - "只覆盖被改的列，避免误伤其他数据"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "确认订单行数完整"
+      how: "统计 orders 行数并与故障前一致"
+      points:
+        - "行数没变说明是 UPDATE 误改值"
+        - "可先 SELECT COUNT(*) 确认"
+    hints:
+      direction: "先确认行数是否还在；如果行数没变，问题在列值被改"
+      method: "SELECT COUNT(*) FROM orders;"
+      answer: "SELECT COUNT(*) FROM orders; 结果与备份行数一致（未减少），无需插数据。"
     title: "订单行数完整"
     weight: 1
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.rowCount}"
   - id: status-restored
+    guide:
+      goal: "恢复订单状态分布"
+      how: "从备份中取出原 status，按 id 回写到 orders"
+      points:
+        - "把备份导入临时表 backup_orders"
+        - "UPDATE ... JOIN 按主键回写"
+    hints:
+      direction: "用备份里的原值按主键覆盖回 orders.status，不要整表覆盖"
+      method: "UPDATE orders o JOIN backup_orders b ON o.id = b.id SET o.status = b.status;"
+      answer: "CREATE TABLE backup_orders AS SELECT * FROM (SOURCE 备份到临时库/临时表);\nUPDATE orders o JOIN backup_orders b ON o.id = b.id SET o.status = b.status;"
     title: "订单状态分布恢复"
     weight: 2
     hint: "状态被全部覆盖，需要从故障前的行镜像中找回原值"
@@ -55,6 +93,16 @@ checkpoints:
         operator: equals
         value: "${truth:orders.distinct.status}"
   - id: amount-sum
+    guide:
+      goal: "校验金额合计"
+      how: "恢复后核对金额合计与行数"
+      points:
+        - "对照故障前基准"
+        - "确保 UPDATE 没影响其他列"
+    hints:
+      direction: "回写后再核对金额合计和行数"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "SELECT COUNT(*), SUM(amount) FROM orders; 与备份基准一致。"
     title: "订单金额合计一致"
     weight: 1
     validator:

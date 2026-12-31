@@ -15,8 +15,36 @@ init:
     files:
       - files/init/01-schema.sql
     timeoutSeconds: 60
+guide:
+  enabled: true
+  background: "orders 表是空的，需要快速写入至少 1000 行模拟订单数据，并保证状态多样、金额为正。"
+  prerequisites:
+    - "INSERT INTO 基本语法"
+    - "MySQL 8 递归 CTE（WITH RECURSIVE）"
+    - "ELT / RAND / ROUND 等函数"
+  goals:
+    - "能用递归 CTE 或存储过程批量生成数据"
+    - "生成的数据满足状态 ≥3 种、金额 >0"
+    - "能手写一条 SQL 一次插入上千行"
+  review:
+    summary: "用 WITH RECURSIVE 生成 1..1000 的序号序列，再用 INSERT ... SELECT 一次性写入 orders；状态用 ELT(1 + n % 3, 'pending','paid','cancelled') 轮换，金额用 ROUND(10 + (n % 490), 2) 保证为正。"
+    reference: "INSERT INTO orders (id, customer_name, status, amount, created_at)\nWITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000)\nSELECT n, CONCAT('CUST-', LPAD(n, 5, '0')), ELT(1 + (n % 3), 'pending', 'paid', 'cancelled'), ROUND(10 + (n % 490), 2), TIMESTAMPADD(MINUTE, n, '2026-01-01 00:00:00') FROM seq;"
+    pitfalls:
+      - "不要手写 1000 条 VALUES，容易出错且慢"
+      - "递归 CTE 默认深度 1000，正好够用"
+      - "金额不要生成 0 或负数"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "写入不少于 1000 行订单"
+      how: "用递归 CTE 生成序号并 INSERT ... SELECT 批量写入"
+      points:
+        - "一条 INSERT 可以插入上千行"
+        - "确认最终行数 ≥ 1000"
+    hints:
+      direction: "想想怎么用一条 SQL 生成 1 到 1000 的序列，而不是手写 1000 条 VALUES"
+      method: "INSERT INTO orders (id, customer_name, status, amount, created_at) SELECT ... FROM (WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n < 1000) SELECT n FROM seq) t;"
+      answer: "INSERT INTO orders (id, customer_name, status, amount, created_at) WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000) SELECT n, CONCAT('CUST-', LPAD(n, 5, '0')), ELT(1 + (n % 3), 'pending', 'paid', 'cancelled'), ROUND(10 + (n % 490), 2), TIMESTAMPADD(MINUTE, n, '2026-01-01 00:00:00') FROM seq;"
     title: "订单行数不少于 1000"
     weight: 2
     validator:
@@ -27,6 +55,16 @@ checkpoints:
         operator: gte
         value: 1000
   - id: status-variety
+    guide:
+      goal: "订单状态至少覆盖 3 种"
+      how: "用取模或 ELT 让 status 在不同取值间轮换"
+      points:
+        - "常见状态：pending、paid、cancelled"
+        - "可按序号 n % 3 分配"
+    hints:
+      direction: "别把所有订单写成同一个状态，按序号轮流取几个状态值"
+      method: "ELT(1 + (n % 3), 'pending', 'paid', 'cancelled')"
+      answer: "status = ELT(1 + (n % 3), 'pending', 'paid', 'cancelled')，插入后 SELECT DISTINCT status FROM orders 应有 3 行。"
     title: "订单状态至少 3 种"
     weight: 1
     validator:
@@ -37,6 +75,16 @@ checkpoints:
         operator: gte
         value: 3
   - id: amount-valid
+    guide:
+      goal: "订单金额全部为正数"
+      how: "生成金额时限定正数范围，如 10–500"
+      points:
+        - "金额列是 DECIMAL(10,2)"
+        - "避免 0 或负数"
+    hints:
+      direction: "金额生成表达式要保证恒大于 0，别漏掉边界"
+      method: "ROUND(10 + (n % 490), 2) 或 RAND()*490+10"
+      answer: "ROUND(10 + (n % 490), 2)；校验 SELECT COUNT(*) FROM orders WHERE amount <= 0 应为 0。"
     title: "金额均为正数"
     weight: 1
     validator:

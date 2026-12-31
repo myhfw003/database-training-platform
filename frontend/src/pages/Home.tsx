@@ -17,6 +17,7 @@ import {
 } from '@ant-design/icons';
 import { api, difficultyText, engineText, putJson, type CaseEntry, type Scenario, type TaskCard, type UserDto } from '../api';
 import { useAuth } from '../App';
+import OnboardingModal from '../components/OnboardingModal';
 
 const ENGINE_OPTIONS = [
   { value: 'all', label: '全部数据库' },
@@ -62,7 +63,7 @@ const TOPOLOGY_LABEL: Record<string, string> = {
 export default function HomePage() {
   const { message } = App.useApp();
   const navigate = useNavigate();
-  const { user, setUser } = useAuth();
+  const { user, setUser, features } = useAuth();
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
   const [tasks, setTasks] = useState<TaskCard[]>([]);
   const [cases, setCases] = useState<CaseEntry[]>([]);
@@ -73,6 +74,7 @@ export default function HomePage() {
   const [engineFilter, setEngineFilter] = useState<string>('all');
   const [difficultyFilter, setDifficultyFilter] = useState<number | 'all'>('all');
   const [interestsOpen, setInterestsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [interestDraft, setInterestDraft] = useState<string[]>([]);
   const [savingInterests, setSavingInterests] = useState(false);
 
@@ -101,14 +103,26 @@ export default function HomePage() {
     };
   }, [message]);
 
+  // 首次登录新手引导（平台全局开关控制；用户可勾选不再显示）
+  useEffect(() => {
+    if (!user || !features.onboardingEnabled) return;
+    if (localStorage.getItem('dtp_onboarding_v1_done') === '1') return;
+    setOnboardingOpen(true);
+  }, [user, features.onboardingEnabled]);
+
   // 首次登录引导（F-01-04）：无兴趣偏好且本次会话未跳过时弹出，仅影响场景排序
   useEffect(() => {
-    if (!user || loading) return;
+    if (!user || loading || onboardingOpen) return;
     if (user.interests.length > 0) return;
     if (sessionStorage.getItem('dtp-interest-prompt-dismissed') === '1') return;
     setInterestDraft([]);
     setInterestsOpen(true);
-  }, [user, loading]);
+  }, [user, loading, onboardingOpen]);
+
+  const closeOnboarding = (dontShowAgain: boolean) => {
+    if (dontShowAgain) localStorage.setItem('dtp_onboarding_v1_done', '1');
+    setOnboardingOpen(false);
+  };
 
   const kw = keyword.trim().toLowerCase();
 
@@ -174,15 +188,22 @@ export default function HomePage() {
         <div>
           <h1 className="page-title">你好，{user?.displayName ?? '同学'}</h1>
           <p className="page-sub">选择一个场景开始练习，每个实验都在独立沙箱中进行，完成度实时更新。</p>
-          <Typography.Link
-            style={{ fontSize: 12 }}
-            onClick={() => {
-              setInterestDraft(user?.interests ?? []);
-              setInterestsOpen(true);
-            }}
-          >
-            调整兴趣偏好（影响场景排序）
-          </Typography.Link>
+          <span style={{ display: 'inline-flex', gap: 16, alignItems: 'center' }}>
+            <Typography.Link
+              style={{ fontSize: 12 }}
+              onClick={() => {
+                setInterestDraft(user?.interests ?? []);
+                setInterestsOpen(true);
+              }}
+            >
+              调整兴趣偏好（影响场景排序）
+            </Typography.Link>
+            {features.onboardingEnabled && (
+              <Typography.Link style={{ fontSize: 12 }} onClick={() => setOnboardingOpen(true)}>
+                重看新手引导
+              </Typography.Link>
+            )}
+          </span>
         </div>
         <div className="hero-stats">
           <div className="hero-stat">
@@ -332,6 +353,8 @@ export default function HomePage() {
           ))}
         </div>
       )}
+
+      <OnboardingModal open={onboardingOpen} onClose={closeOnboarding} />
 
       <Modal
         open={interestsOpen}

@@ -70,9 +70,9 @@ a {
 }
 
 .app-page {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 28px 32px 56px;
+  width: 100%;
+  max-width: none;
+  padding: 28px clamp(20px, 2.2vw, 48px) 56px;
 }
 
 .mobile-bar {
@@ -1025,4 +1025,123 @@ pre.terminal {
   .case-card:hover {
     transform: none;
   }
+}
+
+/* ---------- 分步引导 / 复盘 ---------- */
+
+.guide-panel {
+  border: 1px solid rgba(92, 225, 230, 0.25);
+  background: linear-gradient(180deg, rgba(92, 225, 230, 0.06), rgba(92, 225, 230, 0.015));
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.guide-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.guide-background {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.7;
+}
+
+.guide-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.guide-meta-label {
+  font-size: 11.5px;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+
+.guide-goals {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.guide-steps {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.guide-step {
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: rgba(6, 19, 24, 0.35);
+}
+
+.guide-step.current {
+  border-color: var(--primary-line);
+  background: rgba(92, 225, 230, 0.06);
+}
+
+.guide-step.done {
+  opacity: 0.82;
+}
+
+.guide-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.guide-step-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  flex: 1;
+}
+
+.guide-step-body {
+  margin-top: 10px;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.65;
+}
+
+.guide-k {
+  display: inline-block;
+  min-width: 52px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  margin-right: 6px;
+}
+
+.guide-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: flex-start;
+}
+
+.guide-hint-row {
+  max-width: 100%;
+}
+
+.guide-hint-text {
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  padding: 7px 10px;
+  line-height: 1.6;
+  white-space: pre-wrap;
 }

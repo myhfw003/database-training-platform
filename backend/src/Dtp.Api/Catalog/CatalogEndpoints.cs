@@ -173,6 +173,7 @@ public static class CatalogEndpoints
         }
 
         var (checkpoints, stages) = ManifestProjector.Project(row.Version.Manifest.RootElement);
+        var guide = ManifestProjector.ProjectGuide(row.Version.Manifest.RootElement);
 
         var attempts = await db.Attempts.AsNoTracking()
             .Where(a => a.UserId == me.Id && !a.IsTrialRun)
@@ -194,6 +195,13 @@ public static class CatalogEndpoints
             tags = row.Version.Tags,
             knowledgePoints = row.Version.KnowledgePoints,
             scenario = new ScenarioRef(row.ScenarioSlug, row.ScenarioName),
+            guide = new
+            {
+                enabled = guide.Enabled,
+                background = guide.Background,
+                prerequisites = guide.Prerequisites,
+                goals = guide.Goals,
+            },
             checkpoints = checkpoints.Select(c => new
             {
                 id = c.Id,
@@ -201,6 +209,15 @@ public static class CatalogEndpoints
                 weight = c.Weight,
                 stage = c.Stage,
                 hasHint = c.HasHint,
+                guide = c.Guide is null
+                    ? null
+                    : new { goal = c.Guide.Goal, how = c.Guide.How, points = c.Guide.Points },
+                hintLevels = new
+                {
+                    direction = c.HasDirectionHint,
+                    method = c.HasMethodHint,
+                    answer = c.HasAnswerHint,
+                },
             }),
             stages = stages.Select(s => new { id = s.Id, title = s.Title }),
             my = new MyStatusDto(state, completion),

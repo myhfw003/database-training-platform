@@ -31,8 +31,36 @@ injections:
     role: master
     params:
       signal: KILL
+guide:
+  enabled: true
+  background: "主库进程被杀死模拟宕机，需要重新启动主库并确认复制恢复正常。"
+  prerequisites:
+    - "主库容器/进程状态"
+    - "拓扑视图启动节点"
+    - "SHOW REPLICA STATUS"
+  goals:
+    - "能在拓扑视图重新启动 master"
+    - "能确认主库可连接"
+    - "能确认复制恢复且从库数据一致"
+  review:
+    summary: "在拓扑视图点击 master 的启动，等待主库恢复可连接，观察从库复制线程与延迟，最后对比主从 orders。"
+    reference: "拓扑视图 → master → 启动\nSHOW REPLICA STATUS\\G\nSELECT COUNT(*), SUM(amount) FROM orders;"
+    pitfalls:
+      - "主库宕机时 SQL 连不上是正常的"
+      - "启动后等待几秒再检查复制状态"
+      - "确认从库自动重连并追平"
 checkpoints:
   - id: master-alive
+    guide:
+      goal: "主库数据库可连接"
+      how: "在拓扑视图启动 master 节点"
+      points:
+        - "拓扑视图找 master"
+        - "点击启动后验证 SELECT 1"
+    hints:
+      direction: "主库进程被杀了，先去拓扑视图把它启动起来"
+      method: "拓扑视图 → master → 启动"
+      answer: "点击拓扑视图 master 的「启动」，等状态恢复后执行 SELECT 1;"
     title: "主库数据库可连接"
     weight: 2
     validator:
@@ -40,6 +68,16 @@ checkpoints:
       role: master
       check: mysql-ping
   - id: replication-healthy
+    guide:
+      goal: "复制延迟在阈值内且 IO/SQL 线程运行"
+      how: "主库恢复后检查从库复制状态"
+      points:
+        - "SHOW REPLICA STATUS 看线程与延迟"
+        - "必要时启动复制线程"
+    hints:
+      direction: "主库恢复后，看看从库是否自动连上并追平"
+      method: "SHOW REPLICA STATUS\\G;"
+      answer: "SHOW REPLICA STATUS\\G 确认线程为 Yes 且 Seconds_Behind_Source 在阈值内，否则 START REPLICA;"
     title: "复制延迟在阈值内且 IO/SQL 线程运行"
     weight: 2
     validator:
@@ -48,6 +86,16 @@ checkpoints:
       maxLagSeconds: 15
       mustHaveIoRunning: true
   - id: replica-consistent
+    guide:
+      goal: "从库订单数据与主库一致"
+      how: "对比主从行数与金额"
+      points:
+        - "在 master 与 replica 分别统计"
+        - "确认延迟为 0 后对比"
+    hints:
+      direction: "最后核对主从数据是否一致"
+      method: "SELECT COUNT(*), SUM(amount) FROM orders;"
+      answer: "主库与从库分别执行 SELECT COUNT(*), SUM(amount) FROM orders; 结果一致。"
     title: "从库订单数据与主库一致"
     weight: 2
     validator:

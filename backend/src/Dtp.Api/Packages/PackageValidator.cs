@@ -288,8 +288,10 @@ public static partial class PackageValidator
                 {
                     ValidateValidator(validator, cpId ?? i.ToString(), errors);
                 }
+                ValidateCheckpointGuide(cp, cpId ?? i.ToString(), errors);
             }
         }
+        ValidateTaskGuide(manifest, errors);
 
         // 文件引用与 placeholder 引用
         var referencedFiles = new HashSet<string>(StringComparer.Ordinal);
@@ -485,6 +487,104 @@ public static partial class PackageValidator
             files[name] = buffer.ToArray();
         }
         return files;
+    }
+
+
+    // 04 §10：学习引导字段（可选）。只做结构与长度校验，不参与判定。
+    private static void ValidateTaskGuide(JsonObject manifest, List<string> errors)
+    {
+        if (manifest["guide"] is null) return;
+        if (manifest["guide"] is not JsonObject guide)
+        {
+            errors.Add("guide 必须是对象");
+            return;
+        }
+        if (guide["enabled"] is not null
+            && (guide["enabled"] is not JsonValue ev
+                || ev.GetValueKind() is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False)))
+        {
+            errors.Add("guide.enabled 必须是布尔值");
+        }
+        ValidateText(guide["background"], "guide.background", 1000, errors);
+        ValidateStringArray(guide["prerequisites"], "guide.prerequisites", 20, 200, errors);
+        ValidateStringArray(guide["goals"], "guide.goals", 20, 200, errors);
+        if (guide["review"] is not null)
+        {
+            if (guide["review"] is not JsonObject review)
+            {
+                errors.Add("guide.review 必须是对象");
+            }
+            else
+            {
+                ValidateText(review["summary"], "guide.review.summary", 4000, errors);
+                ValidateText(review["reference"], "guide.review.reference", 4000, errors);
+                ValidateStringArray(review["pitfalls"], "guide.review.pitfalls", 20, 300, errors);
+            }
+        }
+    }
+
+    private static void ValidateCheckpointGuide(JsonObject cp, string cpId, List<string> errors)
+    {
+        if (cp["guide"] is not null)
+        {
+            if (cp["guide"] is not JsonObject guide)
+            {
+                errors.Add($"checkpoint {cpId} 的 guide 必须是对象");
+            }
+            else
+            {
+                ValidateText(guide["goal"], $"checkpoint {cpId} 的 guide.goal", 500, errors);
+                ValidateText(guide["how"], $"checkpoint {cpId} 的 guide.how", 1000, errors);
+                ValidateStringArray(guide["points"], $"checkpoint {cpId} 的 guide.points", 10, 300, errors);
+            }
+        }
+        if (cp["hints"] is not null)
+        {
+            if (cp["hints"] is not JsonObject hints)
+            {
+                errors.Add($"checkpoint {cpId} 的 hints 必须是对象");
+            }
+            else
+            {
+                foreach (var level in new[] { "direction", "method", "answer" })
+                {
+                    ValidateText(hints[level], $"checkpoint {cpId} 的 hints.{level}", 2000, errors);
+                }
+            }
+        }
+        ValidateText(cp["hint"], $"checkpoint {cpId} 的 hint", 2000, errors);
+    }
+
+    private static void ValidateText(JsonNode? node, string field, int maxLength, List<string> errors)
+    {
+        if (node is null) return;
+        if (node is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.String)
+        {
+            errors.Add($"{field} 必须是字符串");
+            return;
+        }
+        var text = v.GetValue<string>();
+        if (text.Length > maxLength) errors.Add($"{field} 不能超过 {maxLength} 字");
+    }
+
+    private static void ValidateStringArray(JsonNode? node, string field, int maxItems, int maxLength, List<string> errors)
+    {
+        if (node is null) return;
+        if (node is not JsonArray arr)
+        {
+            errors.Add($"{field} 必须是字符串数组");
+            return;
+        }
+        if (arr.Count > maxItems) errors.Add($"{field} 最多 {maxItems} 项");
+        for (var i = 0; i < arr.Count; i++)
+        {
+            if (arr[i] is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.String)
+            {
+                errors.Add($"{field}[{i}] 必须是字符串");
+                continue;
+            }
+            if (v.GetValue<string>().Length > maxLength) errors.Add($"{field}[{i}] 不能超过 {maxLength} 字");
+        }
     }
 
     private static void CollectStrings(JsonNode? node, string path, List<string> topLevel, List<string> validators)

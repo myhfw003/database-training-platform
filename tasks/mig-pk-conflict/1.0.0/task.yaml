@@ -32,8 +32,36 @@ injections:
     params:
       table: orders
       rows: 5
+guide:
+  enabled: true
+  background: "迁移到 MySQL 时主键冲突：目标端有多余行、缺少源端部分行，且 orders 没有主键约束，需要先清理再补数据并恢复主键。"
+  prerequisites:
+    - "主键与唯一约束"
+    - "INSERT IGNORE / ON DUPLICATE KEY"
+    - "ALTER TABLE ... ADD PRIMARY KEY"
+  goals:
+    - "能删除目标端多出的行、补齐源端 1..10"
+    - "能恢复 orders 主键约束"
+    - "能确保 id 不重复且总行数等于源端"
+  review:
+    summary: "目标端 orders 混入多余行且缺 5..10。先 DELETE 掉不在 1..10 的行，再 INSERT IGNORE 补 1..10，最后 ALTER TABLE orders ADD PRIMARY KEY (id)。"
+    reference: "DELETE FROM orders WHERE id NOT IN (1,2,3,4,5,6,7,8,9,10);\nINSERT IGNORE INTO orders (id, amount) VALUES (1,10),(2,20),(3,30),(4,40),(5,50),(6,60),(7,70),(8,80),(9,90),(10,100);\nALTER TABLE orders ADD PRIMARY KEY (id);"
+    pitfalls:
+      - "先清理重复主键，否则加主键会失败"
+      - "INSERT IGNORE 可以跳过已存在的主键"
+      - "最后记得恢复主键约束"
 checkpoints:
   - id: row-count
+    guide:
+      goal: "目标端行数等于源端"
+      how: "删除多余行并补齐缺失的 1..10"
+      points:
+        - "源端有 1..10 共 10 行"
+        - "目标端多出的行需要删除"
+    hints:
+      direction: "先看目标端有哪些 id 不在 1..10 里，删掉，再把缺的补上"
+      method: "DELETE FROM orders WHERE id NOT IN (1,2,3,4,5,6,7,8,9,10); INSERT IGNORE INTO orders (id, amount) VALUES ...;"
+      answer: "DELETE FROM orders WHERE id NOT IN (1,2,3,4,5,6,7,8,9,10);\nINSERT IGNORE INTO orders (id, amount) VALUES (1,10),(2,20),(3,30),(4,40),(5,50),(6,60),(7,70),(8,80),(9,90),(10,100);"
     title: "目标端 orders 行数等于源端"
     weight: 1
     validator:
@@ -44,6 +72,16 @@ checkpoints:
         operator: equals
         value: 10
   - id: distinct-id
+    guide:
+      goal: "主键值无重复"
+      how: "在加主键前确认 id 唯一"
+      points:
+        - "COUNT(*) = COUNT(DISTINCT id)"
+        - "重复行需要先清理"
+    hints:
+      direction: "加主键以前，先确认没有重复 id"
+      method: "SELECT id, COUNT(*) FROM orders GROUP BY id HAVING COUNT(*) > 1;"
+      answer: "SELECT COUNT(*), COUNT(DISTINCT id) FROM orders; 两者相等且等于 10。"
     title: "主键值无重复"
     weight: 2
     validator:
@@ -54,6 +92,16 @@ checkpoints:
         operator: equals
         value: 10
   - id: pk-restored
+    guide:
+      goal: "orders 表恢复主键约束"
+      how: "给 orders.id 添加 PRIMARY KEY"
+      points:
+        - "确保 id 无重复且非空"
+        - "用 information_schema 确认约束存在"
+    hints:
+      direction: "数据理顺后，给 id 列补回主键"
+      method: "ALTER TABLE orders ADD PRIMARY KEY (id);"
+      answer: "ALTER TABLE orders ADD PRIMARY KEY (id); 然后用 SHOW KEYS FROM orders WHERE Key_name='PRIMARY'; 验证。"
     title: "orders 表主键约束存在"
     weight: 1
     validator:
