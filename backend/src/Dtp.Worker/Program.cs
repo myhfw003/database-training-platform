@@ -114,6 +114,7 @@ builder.Services.AddSingleton<FaultInjector>();
 builder.Services.AddSingleton<PackageProvisioner>();
 builder.Services.AddSingleton<AttemptOrchestrator>();
 builder.Services.AddHostedService<PeriodicEvaluator>();
+builder.Services.AddSingleton<WorkerRuntimeSettings>();
 builder.Services.AddHostedService<JobPoller>();
 builder.Services.AddHostedService<Reaper>();
 builder.Services.AddHostedService<HeartbeatWorker>();

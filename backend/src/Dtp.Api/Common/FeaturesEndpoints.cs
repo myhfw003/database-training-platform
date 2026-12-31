@@ -15,6 +15,7 @@ public static class FeaturesEndpoints
                 onboardingEnabled = s.OnboardingEnabled,
                 studyGuideEnabled = s.StudyGuideEnabled,
                 reviewEnabled = s.ReviewEnabled,
+                maxActiveAttempts = s.MaxActiveAttempts,
             });
         }).RequireAuthorization();
     }

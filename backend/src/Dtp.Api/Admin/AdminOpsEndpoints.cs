@@ -63,6 +63,8 @@ public sealed class PlatformSettingsStore
         public bool OnboardingEnabled { get; set; } = true;
         /// <summary>实验结束后复盘区（知识点小结 / 参考答案要点 / 常见踩坑）。</summary>
         public bool ReviewEnabled { get; set; } = true;
+        /// <summary>全局活跃沙箱上限（provisioning+ready+active）；0 表示不限制。达到上限后新尝试保持 queued 排队，由 Worker 按空位放行。</summary>
+        public int MaxActiveAttempts { get; set; } = 60;
         public DateTimeOffset? UpdatedAt { get; set; }
     }
 }
@@ -72,7 +74,7 @@ public static class AdminOpsEndpoints
 {
     public sealed record UpdateSettingsRequest(
         bool? AllowCustomCheck, int? WorkerConcurrency, int? RetentionMinutes, bool? PackageReviewRequired,
-        bool? StudyGuideEnabled, bool? OnboardingEnabled, bool? ReviewEnabled);
+        bool? StudyGuideEnabled, bool? OnboardingEnabled, bool? ReviewEnabled, int? MaxActiveAttempts);
 
     public static void MapAdminOpsEndpoints(this IEndpointRouteBuilder app)
     {
@@ -97,6 +99,7 @@ public static class AdminOpsEndpoints
             studyGuideEnabled = s.StudyGuideEnabled,
             onboardingEnabled = s.OnboardingEnabled,
             reviewEnabled = s.ReviewEnabled,
+            maxActiveAttempts = s.MaxActiveAttempts,
             imageWhitelist = whitelist.Images,
             imageWhitelistReadonly = true,
             updatedAt = s.UpdatedAt,
@@ -123,6 +126,14 @@ public static class AdminOpsEndpoints
         if (req.StudyGuideEnabled is { } sg) s.StudyGuideEnabled = sg;
         if (req.OnboardingEnabled is { } ob) s.OnboardingEnabled = ob;
         if (req.ReviewEnabled is { } rv) s.ReviewEnabled = rv;
+        if (req.MaxActiveAttempts is { } ma)
+        {
+            if (ma is < 0 or > 500)
+            {
+                return ApiResults.BadRequest("invalid_max_active_attempts", "MaxActiveAttempts 需在 0–500 之间（0 表示不限制）");
+            }
+            s.MaxActiveAttempts = ma;
+        }
         var now = DateTimeOffset.UtcNow;
         s.UpdatedAt = now;
         store.Save(s);
@@ -135,7 +146,7 @@ public static class AdminOpsEndpoints
             Detail = JsonDocument.Parse(JsonSerializer.Serialize(new
             {
                 s.AllowCustomCheck, s.WorkerConcurrency, s.RetentionMinutes, s.PackageReviewRequired,
-                s.StudyGuideEnabled, s.OnboardingEnabled, s.ReviewEnabled,
+                s.StudyGuideEnabled, s.OnboardingEnabled, s.ReviewEnabled, s.MaxActiveAttempts,
             })),
         });
         await db.SaveChangesAsync();
@@ -148,6 +159,7 @@ public static class AdminOpsEndpoints
             studyGuideEnabled = s.StudyGuideEnabled,
             onboardingEnabled = s.OnboardingEnabled,
             reviewEnabled = s.ReviewEnabled,
+            maxActiveAttempts = s.MaxActiveAttempts,
             updatedAt = s.UpdatedAt,
         });
     }

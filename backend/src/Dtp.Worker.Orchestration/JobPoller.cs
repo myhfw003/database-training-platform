@@ -21,12 +21,14 @@ public sealed class JobPoller(
     InternalEventClient events,
     IOptions<OrchestrationOptions> options,
     IOptions<SandboxOptions> sandboxOptions,
+    WorkerRuntimeSettings runtimeSettings,
     ILogger<JobPoller> logger) : BackgroundService
 {
     private readonly OrchestrationOptions _options = options.Value;
     private readonly SandboxOptions _sandbox = sandboxOptions.Value;
     private int _provisionInFlight;
     private int _otherInFlight;
+    private DateTimeOffset _lastCapWarnAt = DateTimeOffset.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -87,6 +89,32 @@ public sealed class JobPoller(
         {
             await using var conn = new NpgsqlConnection(store.ConnectionString);
             await conn.OpenAsync(ct);
+            if (provisionOnly)
+            {
+                // 方案 A：全局活跃沙箱上限（provisioning+ready+active，含已领取的 provision 作业）；超限时作业保持 pending，尝试保持 queued 排队
+                var maxActive = runtimeSettings.MaxActiveAttempts;
+                if (maxActive > 0)
+                {
+                    await using var countCmd = new NpgsqlCommand("""
+                        SELECT COUNT(*) FROM attempts a
+                        WHERE a.status IN ('provisioning'::attempt_status, 'ready'::attempt_status, 'active'::attempt_status)
+                           OR EXISTS (
+                               SELECT 1 FROM attempt_jobs j
+                               WHERE j.attempt_id = a.id AND j.job_type = 'provision' AND j.status = 'leased'
+                           )
+                        """, conn);
+                    var active = Convert.ToInt32(await countCmd.ExecuteScalarAsync(ct));
+                    if (active >= maxActive)
+                    {
+                        if (DateTimeOffset.UtcNow - _lastCapWarnAt >= TimeSpan.FromSeconds(30))
+                        {
+                            _lastCapWarnAt = DateTimeOffset.UtcNow;
+                            logger.LogInformation("active attempts at cap {Active}/{Max}, new provision jobs stay queued", active, maxActive);
+                        }
+                        return null;
+                    }
+                }
+            }
             var filter = provisionOnly ? "j.job_type = 'provision'" : "j.job_type <> 'provision'";
             await using var cmd = new NpgsqlCommand($"""
                 WITH candidate AS (

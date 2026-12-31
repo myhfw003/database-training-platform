@@ -153,6 +153,7 @@ type Settings = {
   studyGuideEnabled: boolean;
   onboardingEnabled: boolean;
   reviewEnabled: boolean;
+  maxActiveAttempts: number;
   imageWhitelist: string[];
   updatedAt: string | null;
 };
@@ -167,6 +168,7 @@ export function AdminSettingsPage() {
   const [studyGuideEnabled, setStudyGuideEnabled] = useState(true);
   const [onboardingEnabled, setOnboardingEnabled] = useState(true);
   const [reviewEnabled, setReviewEnabled] = useState(true);
+  const [maxActiveAttempts, setMaxActiveAttempts] = useState(60);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -180,6 +182,7 @@ export function AdminSettingsPage() {
       setStudyGuideEnabled(data.studyGuideEnabled);
       setOnboardingEnabled(data.onboardingEnabled);
       setReviewEnabled(data.reviewEnabled);
+      setMaxActiveAttempts(data.maxActiveAttempts ?? 60);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '加载失败');
     }
@@ -199,7 +202,7 @@ export function AdminSettingsPage() {
         try {
           await putJson('/api/v1/admin/settings', {
             allowCustomCheck, workerConcurrency, retentionMinutes, packageReviewRequired,
-            studyGuideEnabled, onboardingEnabled, reviewEnabled,
+            studyGuideEnabled, onboardingEnabled, reviewEnabled, maxActiveAttempts,
           });
           message.success('已保存');
           await load();
@@ -256,6 +259,9 @@ export function AdminSettingsPage() {
               </Form.Item>
               <Form.Item label="完成后复盘区" extra="关闭后完成记录页不展示复盘（知识点小结、参考答案要点、常见踩坑）">
                 <Switch checked={reviewEnabled} onChange={setReviewEnabled} />
+              </Form.Item>
+              <Form.Item label="全局活跃沙箱上限" extra="provisioning + ready + active 的沙箱总数上限（0 表示不限制）。达到上限后新实验进入排队，等有沙箱结束后自动补位；60 约对应 45 GiB 最坏内存，150 人在线建议保持 60">
+                <InputNumber min={0} max={500} value={maxActiveAttempts} onChange={(v) => setMaxActiveAttempts(v ?? 60)} />
               </Form.Item>
               <Button type="primary" loading={saving} onClick={save}>保存配置</Button>
             </Form>
