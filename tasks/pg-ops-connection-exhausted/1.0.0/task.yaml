@@ -1,0 +1,75 @@
+schemaVersion: 1
+id: pg-ops-connection-exhausted
+version: 1.0.0
+title: 连接数被占满
+summary: 数据库连接被大量耗时会话占满，定位占用连接的会话并恢复可用连接。
+tags:
+- PostgreSQL
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: OPS-CONNECTION-EXHAUSTED
+  at: prep
+  role: primary
+  params:
+    connections: 20
+    holdSeconds: 180
+checkpoints:
+- id: connections-normal
+  title: root 会话数回到正常范围
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM pg_stat_activity WHERE usename = 'postgres'
+    expect:
+      operator: lte
+      value: 5
+  guide:
+    goal: postgres 会话数回到正常范围
+    how: 查询 pg_stat_activity 中 pg_sleep 会话并用 pg_terminate_backend 终止
+    points:
+    - 过滤 query LIKE '%pg_sleep%'
+    - pg_terminate_backend(pid) 是函数调用
+    - 统计 usename='postgres' 的连接数应 ≤5
+  hints:
+    direction: 连接被打满，去 pg_stat_activity 找长时间 pg_sleep 的会话，用函数终止它们
+    method: 'SELECT pid, state, query FROM pg_stat_activity WHERE query LIKE ''%pg_sleep%'';
+
+      SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE ''%pg_sleep%'';'
+    answer: SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep%' AND pid <> pg_backend_pid(); 然后 SELECT COUNT(*) FROM pg_stat_activity WHERE usename='postgres';
+guide:
+  enabled: true
+  background: 数据库连接被打满，业务连不上（too many clients），需要找出占用连接的会话并释放。
+  prerequisites:
+  - pg_stat_activity 视图
+  - pg_terminate_backend(pid)
+  - 连接数与 max_connections
+  goals:
+  - 能在 pg_stat_activity 中查出占用连接的会话
+  - 能终止异常的 pg_sleep 会话
+  - 能确认 postgres 会话数回到正常范围
+  review:
+    summary: 大量连接来自后台 pg_sleep 会话。在 SQL 窗口查询 pg_stat_activity 中 query LIKE '%pg_sleep%' 的 pid，用 SELECT pg_terminate_backend(pid) 终止，再确认 postgres 会话数降到 5 以下。
+    reference: 'SELECT pid, usename, state, query FROM pg_stat_activity WHERE query LIKE ''%pg_sleep%'';
+
+      SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE ''%pg_sleep%'';
+
+      SELECT COUNT(*) FROM pg_stat_activity WHERE usename = ''postgres'';'
+    pitfalls:
+    - 不要把当前 SQL 窗口自己的连接也终止掉
+    - 终止后重新统计连接数
+    - 不需要重启数据库容器，直接清理会话即可

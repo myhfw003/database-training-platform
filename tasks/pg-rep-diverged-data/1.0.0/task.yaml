@@ -1,0 +1,124 @@
+schemaVersion: 1
+id: pg-rep-diverged-data
+version: 1.0.0
+title: 从库被误写导致数据分叉
+summary: 从库数据被人为删除了一部分，与主库不一致。请比对并恢复一致（可重建从库）。
+tags:
+- PostgreSQL
+- 复制
+- 主从
+difficulty: 4
+estimatedMinutes: 35
+db:
+  engine: postgresql
+  image: postgres:18
+topology: pg-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+- role: primary
+  script: builtin:pg-setup-replication
+  timeoutSeconds: 180
+- role: standby
+  script: builtin:pg-reset-standby
+  timeoutSeconds: 300
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: REP-DIVERGED-DATA
+  at: prep
+  role: standby
+  params:
+    table: orders
+    rows: 5
+checkpoints:
+- id: replication-healthy
+  title: 复制延迟在阈值内且 IO/SQL 线程运行
+  weight: 2
+  validator:
+    type: replicationLag
+    role: standby
+    maxLagSeconds: 15
+    mustHaveIoRunning: true
+  guide:
+    goal: 复制延迟在阈值内且复制线程运行
+    how: 在主库查询 pg_stat_replication 确认复制状态
+    points:
+    - 主库看 state=streaming 与 replay_lag
+    - 可在从库确认 pg_is_in_recovery()
+  hints:
+    direction: 先确认复制是否在正常运行，再处理数据不一致
+    method: SELECT application_name, state, replay_lag FROM pg_stat_replication;
+    answer: 主库执行 SELECT application_name, state, replay_lag FROM pg_stat_replication; 确认 state=streaming、replay_lag 很小。
+- id: replica-consistent
+  title: 从库订单数据与主库一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 从库订单数据与主库一致
+    how: 在拓扑视图对 standby 执行重建从库，等待同步完成后对比主从
+    points:
+    - 拓扑视图里能重建从库
+    - 重建使用 pg_basebackup 重新拉取数据
+    - 完成后核对主从行数
+  hints:
+    direction: 数据已经分叉，重启复制补不回来，考虑重建从库
+    method: 拓扑视图 → standby → 重建从库
+    answer: 切到拓扑视图点击 standby 的「重建从库」，等同步完成后在主从执行 SELECT COUNT(*) FROM orders; 对比。
+- id: replica-sum
+  title: 从库订单金额合计一致
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 从库订单金额合计一致
+    how: 对比主从 SUM(amount)
+    points:
+    - 重建后统一对比
+    - 确认数据完全一致
+  hints:
+    direction: 重建完成后核对从库金额合计与主库一致
+    method: SELECT SUM(amount) FROM orders;
+    answer: 主从分别执行 SELECT SUM(amount) FROM orders; 结果一致。
+guide:
+  enabled: true
+  background: 从库数据被人为删除了一部分，与主库不一致。请比对并恢复一致（可在拓扑视图「重建从库」）。
+  prerequisites:
+  - PostgreSQL 流复制状态查询
+  - 从库重建（pg_basebackup）
+  - 主从数据比对
+  goals:
+  - 能判断复制线程状态与延迟
+  - 能通过拓扑视图重建从库或补齐缺失行消除分叉
+  - 能校验主从行数、金额一致
+  review:
+    summary: 从库被删了部分 orders 行。单纯恢复复制线程不会补回数据：在工作区「拓扑视图」点击从库的「重建从库」，等 pg_basebackup 完成并追平后，再对比主从 orders 的 COUNT 与 SUM。
+    reference: '-- 主库
+
+      SELECT application_name, state, replay_lag FROM pg_stat_replication;
+
+      -- 拓扑视图 → standby → 重建从库
+
+      SELECT COUNT(*), SUM(amount) FROM orders;  -- 主从对比'
+    pitfalls:
+    - 先确认复制线程健康，再处理数据分叉
+    - 重启复制不会修复已缺失的行
+    - 重建从库会重新拉取全量数据，需要等待完成

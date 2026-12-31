@@ -319,6 +319,7 @@ export default function HomePage() {
                 <h4>{t.title}</h4>
                 <p>{t.summary}</p>
                 <div className="task-meta">
+                  {t.dbEngine === 'postgresql' && <span className="pill primary">主推</span>}
                   <span className="meta-item mono">{engineText(t.dbEngine)}</span>
                   <span className="meta-item">
                     <ClockCircleOutlined /> {t.estimatedMinutes} 分钟

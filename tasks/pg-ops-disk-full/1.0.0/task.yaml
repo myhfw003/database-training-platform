@@ -1,0 +1,99 @@
+schemaVersion: 1
+id: pg-ops-disk-full
+version: 1.0.0
+title: 数据盘写满
+summary: 数据盘被写满导致无法写入，定位占满磁盘的文件、清理并恢复写入。
+tags:
+- PostgreSQL
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: OPS-DISK-FULL
+  at: prep
+  role: primary
+  params:
+    fillPercent: 95
+checkpoints:
+- id: disk-ok
+  title: 占满磁盘的临时文件已清理
+  weight: 2
+  validator:
+    type: processCheck
+    role: primary
+    check: path-absent
+    path: /var/lib/postgresql/data-layer/.dtp-diskfill.bin
+  guide:
+    goal: 清理占满磁盘的临时文件
+    how: 在终端用 du 找到大文件并删除
+    points:
+    - 用 du -sh /var/lib/postgresql/data-layer/* 按大小排序
+    - 找到 .dtp-diskfill.bin 这类异常文件
+    - rm -f 后 df -h 确认
+  hints:
+    direction: 打开终端，先看 /var/lib/postgresql/data-layer 下谁占空间最大，再删掉那个异常大文件
+    method: 'du -sh /var/lib/postgresql/data-layer/* | sort -h
+
+      rm -f /var/lib/postgresql/data-layer/.dtp-diskfill.bin'
+    answer: 'du -sh /var/lib/postgresql/data-layer/* | sort -h
+
+      rm -f /var/lib/postgresql/data-layer/.dtp-diskfill.bin
+
+      df -h /var/lib/postgresql/data-layer'
+- id: writable
+  title: 订单表仍可写入
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+    path: /var/lib/postgresql/data-layer/.dtp-diskfill.bin
+  guide:
+    goal: 订单表重新可写
+    how: 空间释放后向 orders 执行一次写入并确认成功
+    points:
+    - 磁盘有空间后写入才会成功
+    - 用 INSERT 验证
+  hints:
+    direction: 空间恢复后，试着往 orders 写一行确认数据库可写
+    method: INSERT INTO orders (id, customer_name, status, amount, created_at) VALUES (9999, 'test', 'paid', 1.00, NOW());
+    answer: INSERT INTO orders (id, customer_name, status, amount, created_at) VALUES (9999, 'test', 'paid', 1.00, NOW());
+guide:
+  enabled: true
+  background: 磁盘被占满导致数据库无法写入，需要在终端定位大文件并清理，恢复可写状态。
+  prerequisites:
+  - df / du 排查磁盘占用
+  - 删除临时大文件
+  - 数据库可写性验证
+  goals:
+  - 能在终端用 du 找到占满磁盘的文件
+  - 能清理该文件释放空间
+  - 能确认 orders 表重新可写
+  review:
+    summary: 在拓扑视图开终端执行 du -sh /var/lib/mysql-data/* 找到异常大文件（如 .dtp-diskfill.bin），rm -f 删除后 df -h 确认空间恢复，再向 orders 写入验证。
+    reference: 'du -sh /var/lib/postgresql/data-layer/*
+
+      rm -f /var/lib/postgresql/data-layer/.dtp-diskfill.bin
+
+      df -h /var/lib/postgresql/data-layer
+
+      INSERT INTO orders (id, customer_name, status, amount, created_at) VALUES (9999,''test'',''paid'',1,''2026-01-01 00:00:00'');'
+    pitfalls:
+    - 先用 df -h 确认哪个挂载点满了
+    - 用 du 定位具体大文件
+    - 删除前确认是临时/异常文件而不是数据文件

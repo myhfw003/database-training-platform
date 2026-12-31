@@ -1,0 +1,121 @@
+schemaVersion: 1
+id: pg-rep-master-crash
+version: 1.0.0
+title: 主库宕机与恢复演练
+summary: 主库容器异常退出，业务不可写。请恢复主库服务并确认复制恢复正常。
+tags:
+- PostgreSQL
+- 复制
+- 主从
+difficulty: 4
+estimatedMinutes: 35
+db:
+  engine: postgresql
+  image: postgres:18
+topology: pg-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+- role: primary
+  script: builtin:pg-setup-replication
+  timeoutSeconds: 180
+- role: standby
+  script: builtin:pg-reset-standby
+  timeoutSeconds: 300
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: REP-MASTER-CRASH
+  at: prep
+  role: primary
+  params:
+    signal: KILL
+checkpoints:
+- id: master-alive
+  title: 主库数据库可连接
+  weight: 2
+  validator:
+    type: processCheck
+    role: primary
+    check: mysql-ping
+  guide:
+    goal: 主库数据库可连接
+    how: 在拓扑视图点击 primary 的启动按钮
+    points:
+    - 拓扑视图找 primary 节点
+    - 启动后用 pg_isready / SELECT 1 验证
+  hints:
+    direction: 主库进程被杀了，先去拓扑视图把它启动起来
+    method: 拓扑视图 → primary → 启动
+    answer: 点击拓扑视图 primary 的「启动」，等状态恢复后执行 SELECT 1;
+- id: replication-healthy
+  title: 复制延迟在阈值内且 IO/SQL 线程运行
+  weight: 2
+  validator:
+    type: replicationLag
+    role: standby
+    maxLagSeconds: 15
+    mustHaveIoRunning: true
+  guide:
+    goal: 复制延迟在阈值内且 IO/SQL 线程运行
+    how: 主库恢复后检查 pg_stat_replication 与 replay_lag
+    points:
+    - 主库看 state=streaming
+    - 从库看 pg_is_in_recovery() 与回放进度
+  hints:
+    direction: 主库起来后，看看从库是否自动连上并追平
+    method: SELECT application_name, state, replay_lag FROM pg_stat_replication;
+    answer: 主库执行 SELECT application_name, state, replay_lag FROM pg_stat_replication; 确认 standby 处于 streaming 且 replay_lag 很小。
+- id: replica-consistent
+  title: 从库订单数据与主库一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 从库订单数据与主库一致
+    how: 对比主从行数与金额
+    points:
+    - 在主库与从库分别统计
+    - 确认延迟归零后对比
+  hints:
+    direction: 最后核对主从数据是否一致
+    method: SELECT COUNT(*), SUM(amount) FROM orders;
+    answer: 主库与从库分别执行 SELECT COUNT(*), SUM(amount) FROM orders; 结果一致。
+guide:
+  enabled: true
+  background: PostgreSQL 主库进程被杀死模拟宕机，需要重新启动主库并确认流复制恢复正常。
+  prerequisites:
+  - PostgreSQL 主库进程与 pg_isready
+  - 拓扑视图启停节点
+  - pg_stat_replication 与回放延迟
+  goals:
+  - 能在拓扑视图重新启动 primary
+  - 能确认主库可连接
+  - 能确认从库自动重连并追平主库
+  review:
+    summary: 主库进程被 KILL 后，在工作区「拓扑视图」点击 primary 的「启动」；等 pg_isready 通过后，在主库观察 pg_stat_replication 中 standby 的状态与 replay_lag 恢复正常，最后对比主从数据。
+    reference: '拓扑视图 → primary → 启动
+
+      -- 主库
+
+      SELECT application_name, state, replay_lag FROM pg_stat_replication;
+
+      -- 主从分别执行
+
+      SELECT COUNT(*), SUM(amount) FROM orders;'
+    pitfalls:
+    - 主库宕机时连不上是正常的
+    - 启动后等待几秒再查复制状态
+    - 如果未自动重连，检查从库的 primary_conninfo

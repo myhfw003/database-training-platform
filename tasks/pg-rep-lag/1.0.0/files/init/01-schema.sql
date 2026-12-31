@@ -1,0 +1,7 @@
+CREATE TABLE orders (
+  id INTEGER PRIMARY KEY,
+  customer_name VARCHAR(50) NOT NULL,
+  status VARCHAR(20) NOT NULL,
+  amount NUMERIC(10,2) NOT NULL,
+  created_at TIMESTAMP NOT NULL
+);

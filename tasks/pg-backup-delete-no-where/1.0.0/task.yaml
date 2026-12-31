@@ -1,0 +1,116 @@
+schemaVersion: 1
+id: pg-backup-delete-no-where
+version: 1.0.0
+title: 误执行无 WHERE 的 DELETE 后恢复
+summary: orders 表被一条没有 WHERE 的 DELETE 清空，请利用故障前备份把数据恢复到故障前状态。（故障前逻辑备份在 /workspace/backup/database.sql）
+tags:
+- PostgreSQL
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+limits:
+  timeoutSeconds: 3600
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+injections:
+- faultId: BIZ-DELETE-NO-WHERE
+  at: prep
+  role: primary
+  file: files/injections/delete-all.sql
+checkpoints:
+- id: table-intact
+  title: 订单表仍然存在
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders'
+    expect:
+      operator: equals
+      value: 1
+  guide:
+    goal: 确认订单表结构仍在
+    how: 用 information_schema 查看 orders 是否存在（DELETE 不删表结构）
+    points:
+    - DELETE 只清空数据，不删除表结构
+  hints:
+    direction: DELETE 只清空数据不删表，先去确认表结构还在
+    method: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders';
+    answer: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders'; 返回 1 即表结构完好。
+- id: row-count
+  title: 订单行数恢复到故障前
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 恢复被删除的订单行
+    how: 用 psql 把 /workspace/backup/database.sql 导入 training 库；表已存在需先 DROP
+    points:
+    - 备份是 pg_dump 的纯 SQL，含 CREATE TABLE 与 COPY
+    - 表存在时先 DROP TABLE IF EXISTS orders
+    - psql -f 一条命令即可完成恢复
+  hints:
+    direction: 故障前备份就在 /workspace/backup/database.sql，用 psql 导入即可
+    method: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql'
+    answer: 同上两条命令（先 DROP 再 psql -f），然后在 SQL 窗口执行 SELECT COUNT(*) FROM orders;
+- id: amount-sum
+  title: 订单金额合计一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 校验金额合计与故障前一致
+    how: 恢复后用 COUNT 与 SUM 核对 orders 数据
+    points:
+    - 行数与金额都要核对
+  hints:
+    direction: 恢复完成后别急着结束，核对总行数与金额合计
+    method: SELECT COUNT(*), SUM(amount) FROM orders;
+    answer: SELECT COUNT(*), SUM(amount) FROM orders; 与备份数据一致即通过。
+guide:
+  enabled: true
+  background: orders 表被一条没有 WHERE 的 DELETE 清空了，需要借助故障前备份把数据恢复到原状。
+  prerequisites:
+  - PostgreSQL 逻辑备份 pg_dump 与还原
+  - psql 执行 SQL 文件
+  - 行数与金额校验
+  goals:
+  - 能找到并使用 /workspace/backup/database.sql 备份文件
+  - 能把误删数据完整恢复到 orders 表
+  - 能校验行数与金额合计与故障前一致
+  review:
+    summary: 故障前已用 pg_dump 生成逻辑备份 /workspace/backup/database.sql（纯 SQL，含 CREATE TABLE 与 COPY 数据）。因误删后表仍在，先用 DROP TABLE IF EXISTS orders 再执行 psql -f 恢复，最后用 COUNT/SUM 校验。
+    reference: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+
+      SELECT COUNT(*), SUM(amount) FROM orders;'
+    pitfalls:
+    - 直接 psql -f 导入会因 orders 已存在而报错，需先删除表
+    - 恢复后要核对行数与金额合计
+    - 备份在 /workspace/backup/database.sql，不要删掉它

@@ -1,0 +1,116 @@
+schemaVersion: 1
+id: pg-backup-update-no-where
+version: 1.0.0
+title: 无 WHERE 的 UPDATE 全表改错
+summary: 一条没有条件的 UPDATE 把所有订单状态都改成了 cancelled，请从备份找回原状态值。（故障前逻辑备份在 /workspace/backup/database.sql）
+tags:
+- PostgreSQL
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+limits:
+  timeoutSeconds: 3600
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+injections:
+- faultId: BIZ-UPDATE-NO-WHERE
+  at: prep
+  role: primary
+  file: files/injections/update-all-status.sql
+checkpoints:
+- id: row-count
+  title: 订单行数完整
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 确认订单行数完整
+    how: 统计 orders 行数，确认没有丢行
+    points:
+    - 行数不变说明只是列值被改
+  hints:
+    direction: 先确认行数还在；行数正常说明问题在列值
+    method: SELECT COUNT(*) FROM orders;
+    answer: SELECT COUNT(*) FROM orders; 与故障前行数一致。
+- id: status-restored
+  title: 订单状态分布恢复
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(DISTINCT status) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.distinct.status}
+  guide:
+    goal: 恢复订单状态分布
+    how: 先 DROP 现有表再用 psql 导入备份整表还原（或导入临时表后按 id 回写 status）
+    points:
+    - 整表还原最省事：DROP TABLE 后 psql -f
+    - 保留现有数据时可用 UPDATE ... FROM 临时表
+    - 还原后确认 status 有 3 种取值
+  hints:
+    direction: 备份里存着原来的 status，直接用备份还原 orders 表即可
+    method: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql'
+    answer: 同上；或加载备份到临时表后 UPDATE orders o SET status = b.status FROM backup_orders b WHERE o.id = b.id;
+- id: amount-sum
+  title: 订单金额合计一致
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 校验金额合计
+    how: 恢复后核对 COUNT 与 SUM
+    points:
+    - 与备份一致
+  hints:
+    direction: 回写后再核对金额合计和行数
+    method: SELECT COUNT(*), SUM(amount) FROM orders;
+    answer: SELECT COUNT(*), SUM(amount) FROM orders; 与备份一致。
+guide:
+  enabled: true
+  background: 一条没有条件的 UPDATE 把 orders.status 全部改成了 cancelled，行数还在但值不对，需要从故障前备份恢复原值。
+  prerequisites:
+  - pg_dump 备份与 psql 还原
+  - 整表还原或临时表回写
+  - 状态分布与金额校验
+  goals:
+  - 能识别只有列值被误改、行数未变
+  - 能把 orders 恢复到备份中的原状态
+  - 能校验状态种类数与金额合计
+  review:
+    summary: 行数没变说明只是 UPDATE 覆盖了 status。最直接的做法是用 /workspace/backup/database.sql 整表还原（先 DROP TABLE orders 再 psql -f）；也可以把备份导入临时表后按 id 回写 status。最后用 COUNT(DISTINCT status) 与 SUM(amount) 校验。
+    reference: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+
+      SELECT COUNT(DISTINCT status), SUM(amount) FROM orders;'
+    pitfalls:
+    - 行数正常不代表数据正常，重点是 status 被覆盖
+    - 直接 psql -f 导入前需先 DROP 现有表
+    - 还原后要核对 DISTINCT status 数量

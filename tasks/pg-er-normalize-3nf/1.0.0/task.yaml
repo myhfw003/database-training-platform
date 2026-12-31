@@ -1,0 +1,127 @@
+schemaVersion: 1
+id: pg-er-normalize-3nf
+version: 1.0.0
+title: 把冗余表规范化到第三范式
+summary: orders_wide 同时存放了客户与商品信息，请拆分为满足 3NF 的表并迁移数据，保持数量与金额一致。
+tags:
+- PostgreSQL
+- 范式
+- ER设计
+difficulty: 3
+estimatedMinutes: 40
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+checkpoints:
+- id: no-customer-col
+  title: 宽表不再保留客户冗余列
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'orders_wide' AND column_name = 'customer_name'
+    expect:
+      operator: equals
+      value: 0
+  guide:
+    goal: 宽表去掉客户冗余列
+    how: 确认客户信息已迁移到独立表后，ALTER TABLE 删除宽表上的客户列
+    points:
+    - 先用 information_schema.columns 确认列名
+    - 删除前确保数据已落到客户表
+  hints:
+    direction: 客户信息不再属于订单宽表，删掉前先确认已迁移
+    method: ALTER TABLE orders_wide DROP COLUMN customer_name;
+    answer: ALTER TABLE orders_wide DROP COLUMN customer_name, DROP COLUMN customer_phone;
+- id: products-exists
+  title: 商品表已创建
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'products'
+    expect:
+      operator: equals
+      value: 1
+  guide:
+    goal: 创建商品表
+    how: 建立 products 表，包含商品名称与价格等属性
+    points:
+    - 商品价格用 NUMERIC
+    - 主键可用 SERIAL 或自增标识列
+  hints:
+    direction: 把只依赖商品的列抽出来，形成独立的商品表
+    method: CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(100), price NUMERIC(10,2));
+    answer: CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL, price NUMERIC(10,2) NOT NULL);
+- id: items-exists
+  title: 订单明细表已创建
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'order_items'
+    expect:
+      operator: equals
+      value: 1
+  guide:
+    goal: 创建订单明细表
+    how: 建立 order_items 表，把宽表中每个订单的商品项拆成多行
+    points:
+    - 明细需要 order_id 与 product_id
+    - 数量、金额落在明细表
+  hints:
+    direction: 宽表一行里的商品信息，应落到 order_items 的多行记录
+    method: CREATE TABLE order_items (id SERIAL PRIMARY KEY, order_id INT NOT NULL, product_id INT NOT NULL, quantity INT NOT NULL);
+    answer: CREATE TABLE order_items (id SERIAL PRIMARY KEY, order_id INT NOT NULL, product_id INT NOT NULL, quantity INT NOT NULL, amount NUMERIC(10,2) NOT NULL);
+- id: data-preserved
+  title: 迁移后数量保持一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COALESCE(SUM(quantity), 0) FROM order_items
+    expect:
+      operator: equals
+      value: 6
+  guide:
+    goal: 迁移后数量保持一致
+    how: 用聚合对比迁移前后的记录数与数量合计
+    points:
+    - COUNT(*) 对比行数
+    - SUM(quantity) 对比商品数量
+  hints:
+    direction: 迁移完成后做一次对账：条数与商品数量是否一致
+    method: 'SELECT COUNT(*) FROM orders_wide;
+
+      SELECT COUNT(*), COALESCE(SUM(quantity), 0) FROM order_items;'
+    answer: SELECT (SELECT COUNT(*) FROM orders_wide) AS wide_rows, (SELECT COUNT(*) FROM order_items) AS item_rows, (SELECT COALESCE(SUM(quantity), 0) FROM order_items) AS item_qty; 数量合计应为 6。
+guide:
+  enabled: true
+  background: orders_wide 把客户、商品、订单信息都塞在一张宽表里，存在冗余和更新异常。按第三范式拆表，并把数据迁到 PostgreSQL 的新表中。
+  prerequisites:
+  - 函数依赖与第一/二/三范式
+  - INSERT ... SELECT 迁移数据
+  - ALTER TABLE 删除列
+  goals:
+  - 能看出宽表中的传递依赖并拆出独立实体表
+  - 能用 INSERT ... SELECT 迁移数据且不丢记录
+  - 能校验迁移前后记录数与数量一致
+  review:
+    summary: 宽表中的 customer_name/customer_phone 只依赖客户实体，product 信息只依赖商品实体，应拆为 customers、products、orders、order_items 等表，再用 INSERT ... SELECT 把数据搬过去，最后删除宽表上的冗余列。
+    reference: 'CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL, price NUMERIC(10,2) NOT NULL);
+
+      CREATE TABLE order_items (id SERIAL PRIMARY KEY, order_id INT NOT NULL, product_id INT NOT NULL, quantity INT NOT NULL);
+
+      INSERT INTO order_items (order_id, product_id, quantity) SELECT id, 1, quantity FROM orders_wide;
+
+      ALTER TABLE orders_wide DROP COLUMN customer_name;'
+    pitfalls:
+    - 先迁移数据再删冗余列，顺序反了会丢数据
+    - 迁移前后用 COUNT(*) 与 SUM(quantity) 对账
+    - 拆分后仍要保留订单与客户、明细与订单的关联

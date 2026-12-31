@@ -17,7 +17,7 @@
 | M4（故障注入） | 故障注入执行器（BIZ sql、OPS container/control）、`files/injections` 解包与注入脚本、40 个故障目录类型种子、注入时机校验 | 完成（代码级，未在 Docker 环境实测）：BIZ 全部、OPS-DISK-FULL / SERVICE-STOPPED / BACKUP-FILE-TRUNCATED / LOCK-CONTENTION / DEADLOCK / CONNECTION-EXHAUSTED / SLOW-QUERY / CONFIG-OVERRIDE / BINLOG-DISABLED；OPS-DATA-DIR-CORRUPT 与 MIG/REP 执行器待 M5 |
 | M5（主从与迁移拓扑） | 多节点编排（mysql-replication / pg-replication / migration）、内置拓扑脚本（mysql-setup-replication、mysql-rebuild-replica、pg-setup-replication、pg-reset-standby）、topologySetup 执行、rebuild_replica 作业与接口、MIG/REP 全部故障类型注入（含 OPS-DATA-DIR-CORRUPT）、工具箱镜像定义与白名单 | 完成（代码级，未在 Docker 环境实测）；REP-SERVER-ID-DUPLICATE 限定 MySQL 拓扑（PG 无 server_id 语义），REP-SKIPPED-TRANSACTION 在 PG 上按文档无等价操作，通过“重建从库”恢复 |
 | M7（管理端与发布端） | 发布者页面（上传/校验/试运行/发布/我的实验包/统计）、`GET /api/v1/packages`、`GET /api/v1/me/stats`、`GET /api/v1/packages/{slug}/versions/{version}/trial`；管理员页面（用户管理、平台配置、系统状态、实验包下线与全平台统计）及对应接口 | 完成（前端构建通过，未与后端联调） |
-| M8（内置任务包与导入） | 22 个内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04）、试运行 100% 门禁脚本 `verify-builtin-tasks.sh` 与 50 并发压测脚本 `load-test.sh` | 完成；已在 Docker 29.10 + 用户态 PostgreSQL 17 真实联调通过：single（er-order-design、perf-index-choice、seed-bulk-insert 100%）、mysql-replication（rep-sql-thread-stopped）、pg-replication（试运行 100%→发布门禁）、migration（mig-charset）、OPS-SERVICE-STOPPED 容器启停→100%、内置包导入幂等、compose 整套部署（init-platform/healthcheck；对象存储切换为 MinIO 后本地以源码构建镜像联调）、backup-db + pg_restore 恢复演练、50 并发读接口压测（P95≈21ms）、pack-offline 生成 675MB 离线包并 load-offline 校验通过。MinIO 真实镜像联调见本轮记录 |
+| M8（内置任务包与导入） | 22 个 MySQL/迁移内置任务包（tasks/{id}/1.0.0，含 init/seed/injections/校验点/参考解答）、`import-builtin-tasks` CLI、`deploy/scripts/import-builtin-tasks.sh` 并接入 `init-platform.sh`、`BuiltinPackagesTests` 全量静态校验、容器 start/stop 控制（F-11-04）、试运行 100% 门禁脚本 `verify-builtin-tasks.sh` 与 50 并发压测脚本 `load-test.sh` | 完成；已在 Docker 29.10 + 用户态 PostgreSQL 17 真实联调通过：single（er-order-design、perf-index-choice、seed-bulk-insert 100%）、mysql-replication（rep-sql-thread-stopped）、pg-replication（试运行 100%→发布门禁）、migration（mig-charset）、OPS-SERVICE-STOPPED 容器启停→100%、内置包导入幂等、compose 整套部署（init-platform/healthcheck；对象存储切换为 MinIO 后本地以源码构建镜像联调）、backup-db + pg_restore 恢复演练、50 并发读接口压测（P95≈21ms）、pack-offline 生成 675MB 离线包并 load-offline 校验通过。MinIO 真实镜像联调见本轮记录 |
 | 公测加固（P0/P1 与小项） | Worker 重启/整机重启后恢复实验会话（沙箱容器 `unless-stopped`、连接信息加密持久化、自动重连沙箱网络）；拓扑图组件（5 秒自动刷新，主从复制状态实时展示）；Monaco SQL 工作台与 xterm 终端增强；完成度环与倒计时；我的记录（时长、重看、重来）与实验完成记录页；登录页快捷账号直登（`QUICK_LOGIN_ENABLED` 开关，仅内网公测）；首页引擎/难度筛选与首次登录兴趣引导；备份类实验故障前自动逻辑备份（`preFaultBackup`）与终端恢复；rep-lag 故障注入改为持续写入的真实延迟并修正阈值；自动校准脚本支持终端恢复策略 | 已完成并在局域网 Docker 部署实测：`https://172.16.90.247`，22/22 内置实验自动校准达到 100%，内网 CA 证书、cron 定时任务、整机重启恢复演练（`systemctl restart docker`）均验证通过 |
 
 ## 目录结构
@@ -94,3 +94,11 @@ docker compose up -d
 | `docs/07-部署与运维.md` | 镜像、离线包、Nginx、备份、故障恢复 |
 | `docs/08-实施计划.md` | 里程碑与验收标准 |
 | `docs/09-前端与原型设计.md` | 路由、布局、组件、SignalR 事件、主题 |
+
+
+## PostgreSQL 主推实验包
+
+- 原 22 个内置实验保留不变（18 个 MySQL + 4 个 PG→MySQL 迁移）。
+- 新增 17 个 PostgreSQL 版主推实验包（slug 以 `pg-` 开头）：设计 2、造数 1、备份 4、性能 3、安全 1、单库运维 3、主从复制 4（误跳事务在 PG 无等价故障，不提供 PG 版）。
+- 首页按场景排序时 PostgreSQL 版优先展示并带「主推」标记；MySQL 版继续可用，便于差异对比与过渡教学。
+- 运行：`deploy/scripts/import-builtin-tasks.sh` 导入；`BuiltinPackagesTests` 覆盖全部 39 个内置包静态校验。

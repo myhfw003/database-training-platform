@@ -140,6 +140,24 @@ public static class SeedData
         new("rep-skipped-tx", "误跳过一个事务", "复制跳过事务导致数据不一致，修复主从差异。", "replication", 4, 40, "mysql", "mysql-replication", ["复制", "数据一致性"]),
         new("rep-diverged-data", "从库被误写导致数据分叉", "从库出现主库没有的数据，比对并重建一致从库。", "replication", 4, 40, "mysql", "mysql-replication", ["数据比对", "主从"]),
         new("rep-master-crash", "主库宕机与切换演练", "主库异常宕机后完成切换并校验数据完整性。", "replication", 4, 35, "mysql", "mysql-replication", ["主从切换", "故障演练"]),
+        // ---- PostgreSQL 版（主推；与 MySQL 版并存） ----
+        new("pg-backup-delete-no-where", "误执行无 WHERE 的 DELETE 后恢复", "orders 表被一条没有 WHERE 的 DELETE 清空，请利用故障前备份把数据恢复到故障前状态。（故障前逻辑备份在 /workspace/backup/database.sql）", "backup", 2, 30, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-backup-drop-table", "误删表后的恢复", "orders 表被 DROP，请从备份恢复表结构与全部数据。（故障前逻辑备份在 /workspace/backup/database.sql）", "backup", 2, 25, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-backup-update-no-where", "无 WHERE 的 UPDATE 全表改错", "一条没有条件的 UPDATE 把所有订单状态都改成了 cancelled，请从备份找回原状态值。（故障前逻辑备份在 /workspace/backup/database.sql）", "backup", 2, 30, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-backup-wrong-condition", "条件写错的 DELETE 局部恢复", "本意只删 pending 订单，实际把 paid 订单也删了，请从备份恢复已支付订单。（故障前逻辑备份在 /workspace/backup/database.sql）", "backup", 3, 35, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-er-normalize-3nf", "把冗余表规范化到第三范式", "orders_wide 同时存放了客户与商品信息，请拆分为满足 3NF 的表并迁移数据，保持数量与金额一致。", "design", 3, 40, "postgresql", "single", ["PostgreSQL", "范式", "ER设计"]),
+        new("pg-er-order-design", "订单系统的 ER 模型设计", "为订单业务绘制 ER 模型并用 DDL 落地：客户、订单、订单明细三张表，主外键与约束齐全。", "design", 2, 30, "postgresql", "single", ["PostgreSQL", "ER设计", "DDL"]),
+        new("pg-ops-connection-exhausted", "连接数被占满", "数据库连接被大量耗时会话占满，定位占用连接的会话并恢复可用连接。", "perf", 3, 30, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-ops-disk-full", "数据盘写满", "数据盘被写满导致无法写入，定位占满磁盘的文件、清理并恢复写入。", "perf", 3, 30, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-ops-service-stopped", "数据库服务被停掉", "数据库服务进程被停止，需要在拓扑视图重新启动并确认数据完好。", "perf", 2, 20, "postgresql", "single", ["PostgreSQL"]),
+        new("pg-perf-index-choice", "索引选择与最左前缀", "查询按 status 过滤并按 created_at 排序，请设计联合索引让过滤与排序都能命中索引。", "perf", 3, 30, "postgresql", "single", ["PostgreSQL", "索引", "执行计划"]),
+        new("pg-perf-slow-query", "慢查询定位与优化", "orders 表上有大量数据且存在后台慢查询。请为高频查询条件补充合适索引，消除全表扫描。", "perf", 3, 30, "postgresql", "single", ["PostgreSQL", "慢查询", "执行计划"]),
+        new("pg-rep-diverged-data", "从库被误写导致数据分叉", "从库数据被人为删除了一部分，与主库不一致。请比对并恢复一致（可重建从库）。", "replication", 4, 40, "postgresql", "pg-replication", ["PostgreSQL", "复制", "主从"]),
+        new("pg-rep-lag", "从库延迟越来越大", "从库复制延迟明显高于阈值。请定位延迟来源并让从库追平主库。", "replication", 3, 30, "postgresql", "pg-replication", ["PostgreSQL", "复制", "主从"]),
+        new("pg-rep-master-crash", "主库宕机与恢复演练", "主库容器异常退出，业务不可写。请恢复主库服务并确认复制恢复正常。", "replication", 4, 35, "postgresql", "pg-replication", ["PostgreSQL", "复制", "主从"]),
+        new("pg-rep-sql-thread-stopped", "复制 SQL 线程停止", "主从复制中断，从库不再应用主库变更。请在从库上排查并恢复 SQL 线程。", "replication", 3, 35, "postgresql", "pg-replication", ["PostgreSQL", "复制", "主从"]),
+        new("pg-sec-least-privilege", "最小权限账号与授权", "为应用创建只读账号 app_ro：只能查询 orders 表，不能修改或删除，也不能访问 secrets 表。", "security", 2, 25, "postgresql", "single", ["PostgreSQL", "权限", "授权"]),
+        new("pg-seed-bulk-insert", "千行订单数据批量造数", "在 orders 表中插入至少 1000 行订单数据，状态至少覆盖 3 种且金额为正数，建议使用批量 INSERT 或存储过程。", "seed", 2, 30, "postgresql", "single", ["PostgreSQL", "批量造数", "写入性能"]),
     ];
 
     public static readonly CaseSeed[] Cases =

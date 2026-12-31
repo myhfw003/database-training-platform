@@ -16,10 +16,10 @@ public class SeedDataTests
     }
 
     [Fact]
-    public void Twenty_two_builtin_placeholder_tasks_with_unique_slugs_and_valid_scenarios()
+    public void Thirty_nine_builtin_placeholder_tasks_with_unique_slugs_and_valid_scenarios()
     {
-        Assert.Equal(22, SeedData.Tasks.Length);
-        Assert.Equal(22, SeedData.Tasks.Select(t => t.Slug).Distinct().Count());
+        Assert.Equal(39, SeedData.Tasks.Length);
+        Assert.Equal(39, SeedData.Tasks.Select(t => t.Slug).Distinct().Count());
         var scenarioSlugs = SeedData.Scenarios.Select(s => s.Slug).ToHashSet();
         var all = SeedData.Tasks.All(t =>
             Regex.IsMatch(t.Slug, "^[a-z][a-z0-9-]{2,48}$")

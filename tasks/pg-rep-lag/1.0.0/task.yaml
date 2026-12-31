@@ -1,0 +1,113 @@
+schemaVersion: 1
+id: pg-rep-lag
+version: 1.0.0
+title: 从库延迟越来越大
+summary: 从库复制延迟明显高于阈值。请定位延迟来源并让从库追平主库。
+tags:
+- PostgreSQL
+- 复制
+- 主从
+difficulty: 3
+estimatedMinutes: 35
+db:
+  engine: postgresql
+  image: postgres:18
+topology: pg-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+- role: primary
+  script: builtin:pg-setup-replication
+  timeoutSeconds: 180
+- role: standby
+  script: builtin:pg-reset-standby
+  timeoutSeconds: 300
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: REP-LAG-INDUCED
+  at: prep
+  role: standby
+  params:
+    lagSeconds: 15
+checkpoints:
+- id: replication-healthy
+  title: 复制延迟在阈值内且 IO/SQL 线程运行
+  weight: 2
+  validator:
+    type: replicationLag
+    role: standby
+    maxLagSeconds: 5
+    mustHaveIoRunning: true
+  guide:
+    goal: 复制延迟在阈值内且复制线程运行
+    how: 在从库清除 recovery_min_apply_delay 并 reload 配置
+    points:
+    - SHOW recovery_min_apply_delay 查看当前值
+    - ALTER SYSTEM RESET + pg_reload_conf()
+    - 主库 pg_stat_replication 查看 replay_lag
+  hints:
+    direction: 延迟不是网络慢，检查从库是不是配置了人为的 apply 延迟（recovery_min_apply_delay）
+    method: 'ALTER SYSTEM RESET recovery_min_apply_delay;
+
+      SELECT pg_reload_conf();'
+    answer: ALTER SYSTEM RESET recovery_min_apply_delay; SELECT pg_reload_conf(); 然后在主库 SELECT application_name, state, replay_lag FROM pg_stat_replication;
+- id: replica-consistent
+  title: 从库订单数据与主库一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 从库订单数据与主库一致
+    how: 延迟归零后对比主从 orders 的 COUNT 与 SUM
+    points:
+    - 在主库与从库分别执行
+    - 确认 replay_lag 很小后再对比
+  hints:
+    direction: 延迟恢复后，等从库追上再对比主从订单数据
+    method: SELECT COUNT(*), SUM(amount) FROM orders;  -- 主库与从库分别执行
+    answer: 主从分别执行 SELECT COUNT(*), SUM(amount) FROM orders; 一致且主库 pg_stat_replication.replay_lag 接近 0。
+guide:
+  enabled: true
+  background: PostgreSQL 流复制出现长时间延迟（从库被设置了 apply 延迟），需要定位原因并让从库追平主库。
+  prerequisites:
+  - 主库 pg_stat_replication / 从库 pg_stat_wal_receiver
+  - recovery_min_apply_delay 参数
+  - ALTER SYSTEM 与 pg_reload_conf()
+  goals:
+  - 能在主库/从库定位复制延迟来源
+  - 能清除人为 apply 延迟并恢复回放
+  - 能确认从库与主库数据一致
+  review:
+    summary: 延迟来自从库的 recovery_min_apply_delay 设置。在从库执行 ALTER SYSTEM RESET recovery_min_apply_delay; SELECT pg_reload_conf(); 清掉延迟，再用主库 pg_stat_replication 观察 replay_lag 归零，最后在主从分别核对 orders 的 COUNT 与 SUM。
+    reference: '-- 从库
+
+      SHOW recovery_min_apply_delay;
+
+      ALTER SYSTEM RESET recovery_min_apply_delay;
+
+      SELECT pg_reload_conf();
+
+      -- 主库观察
+
+      SELECT application_name, state, replay_lag FROM pg_stat_replication;
+
+      -- 主从分别执行
+
+      SELECT COUNT(*), SUM(amount) FROM orders;'
+    pitfalls:
+    - 该参数在从库上，主库查不到原因
+    - 改完配置要 pg_reload_conf() 才生效
+    - 恢复后等 replay_lag 归零再对比数据

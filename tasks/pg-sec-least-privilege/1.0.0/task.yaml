@@ -1,0 +1,123 @@
+schemaVersion: 1
+id: pg-sec-least-privilege
+version: 1.0.0
+title: 最小权限账号与授权
+summary: 为应用创建只读账号 app_ro：只能查询 orders 表，不能修改或删除，也不能访问 secrets 表。
+tags:
+- PostgreSQL
+- 权限
+- 授权
+difficulty: 2
+estimatedMinutes: 25
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+checkpoints:
+- id: user-created
+  title: 只读账号 app_ro 已创建
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM pg_roles WHERE rolname = 'app_ro'
+    expect:
+      operator: equals
+      value: 1
+  guide:
+    goal: 创建只读角色 app_ro
+    how: 用 CREATE ROLE 创建可登录角色 app_ro
+    points:
+    - 密码满足复杂度
+    - LOGIN 属性必须带上
+  hints:
+    direction: 先创建角色，注意只创建账号、暂不授权
+    method: CREATE ROLE app_ro LOGIN PASSWORD 'Readonly#2026';
+    answer: CREATE ROLE app_ro LOGIN PASSWORD 'Readonly#2026';
+- id: select-orders
+  title: app_ro 拥有 orders 表的 SELECT 权限
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.role_table_grants WHERE grantee = 'app_ro' AND table_name = 'orders' AND privilege_type = 'SELECT'
+    expect:
+      operator: gte
+      value: 1
+  guide:
+    goal: app_ro 拥有 orders 表的 SELECT 权限
+    how: 只对 orders 表授予 SELECT
+    points:
+    - 用表级授权而不是整库授权
+    - GRANT SELECT ON orders TO app_ro
+  hints:
+    direction: 把这个角色需要的权限限制到 orders 这一张表、只给 SELECT
+    method: GRANT SELECT ON orders TO app_ro;
+    answer: GRANT SELECT ON orders TO app_ro;
+- id: no-delete
+  title: app_ro 没有 orders 表的 DELETE 权限
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.role_table_grants WHERE grantee = 'app_ro' AND table_name = 'orders' AND privilege_type = 'DELETE'
+    expect:
+      operator: equals
+      value: 0
+  guide:
+    goal: app_ro 没有 orders 表的 DELETE 权限
+    how: 确认授权里没有 DELETE/ALL
+    points:
+    - 查询 information_schema.role_table_grants 核对
+    - 不可授予 ALL PRIVILEGES
+  hints:
+    direction: 检查一下有没有不小心给了 DELETE 或 ALL 权限
+    method: SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'app_ro';
+    answer: SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'app_ro'; 只应有 orders 的 SELECT。
+- id: no-secrets
+  title: app_ro 无法访问 secrets 表
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.role_table_grants WHERE grantee = 'app_ro' AND table_name = 'secrets'
+    expect:
+      operator: equals
+      value: 0
+  guide:
+    goal: app_ro 无法访问 secrets 表
+    how: 不要授予 secrets 表或整库范围的权限
+    points:
+    - 只授权 orders 表
+    - 库级 SELECT 会暴露 secrets
+  hints:
+    direction: 确保授权范围不含 secrets 表，更不要授整库权限
+    method: SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'app_ro';
+    answer: SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = 'app_ro'; 不应出现 secrets 行。
+guide:
+  enabled: true
+  background: 需要为只读应用创建最小权限的角色 app_ro：在 PostgreSQL 中只能 SELECT orders 表，不能修改或删除，也看不到 secrets 表。
+  prerequisites:
+  - PostgreSQL CREATE ROLE / GRANT
+  - 表级权限与 PUBLIC 权限
+  - information_schema.role_table_grants 验证
+  goals:
+  - 能创建可登录角色 app_ro
+  - 只授予 orders 表的 SELECT 权限
+  - 能确认无 DELETE 权限且无法访问 secrets
+  review:
+    summary: PostgreSQL 中先 CREATE ROLE app_ro LOGIN PASSWORD '...'，再只 GRANT SELECT ON orders TO app_ro（表级授权，不需要 FLUSH）。用 information_schema.role_table_grants 核对该角色只有 orders 的 SELECT、没有 secrets 或 DELETE。
+    reference: 'CREATE ROLE app_ro LOGIN PASSWORD ''Readonly#2026'';
+
+      GRANT SELECT ON orders TO app_ro;
+
+      SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE grantee = ''app_ro'';'
+    pitfalls:
+    - 不要 GRANT ALL 或 ON ALL TABLES IN SCHEMA public
+    - PostgreSQL 授权即时生效，不需要 FLUSH PRIVILEGES
+    - 不要给 PUBLIC 授权，否则所有角色都能访问

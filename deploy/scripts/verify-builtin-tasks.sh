@@ -21,6 +21,13 @@ declare -A SCENARIO=(
   [mig-charset]=migrate [mig-pk-conflict]=migrate [mig-drop-rows]=migrate [mig-timezone]=migrate
   [rep-sql-thread-stopped]=replication [rep-lag]=replication [rep-skipped-tx]=replication [rep-diverged-data]=replication [rep-master-crash]=replication
   [ops-service-stopped]=perf [ops-connection-exhausted]=perf [ops-disk-full]=perf
+  [pg-er-order-design]=design [pg-er-normalize-3nf]=design
+  [pg-seed-bulk-insert]=seed
+  [pg-backup-delete-no-where]=backup [pg-backup-drop-table]=backup [pg-backup-wrong-condition]=backup [pg-backup-update-no-where]=backup
+  [pg-perf-slow-query]=perf [pg-perf-index-choice]=perf
+  [pg-sec-least-privilege]=security
+  [pg-rep-sql-thread-stopped]=replication [pg-rep-lag]=replication [pg-rep-diverged-data]=replication [pg-rep-master-crash]=replication
+  [pg-ops-service-stopped]=perf [pg-ops-connection-exhausted]=perf [pg-ops-disk-full]=perf
 )
 
 echo "[verify] 登录管理员 $ADMIN_USER"

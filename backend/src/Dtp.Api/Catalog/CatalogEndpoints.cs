@@ -102,7 +102,9 @@ public static class CatalogEndpoints
         }
 
         var rows = await query
-            .OrderBy(x => x.ScenarioId).ThenBy(x => x.Seq).ThenBy(x => x.Id)
+            .OrderBy(x => x.ScenarioId)
+            .ThenBy(x => x.Version.DbEngine == "postgresql" ? 0 : x.Version.DbEngine == "both" ? 1 : 2)
+            .ThenBy(x => x.Seq).ThenBy(x => x.Id)
             .Select(x => new
             {
                 x.Id,

@@ -20,9 +20,9 @@ public class BuiltinPackagesTests
     }
 
     [Fact]
-    public void There_are_22_builtin_packages()
+    public void There_are_39_builtin_packages()
     {
-        Assert.Equal(22, Packages().Count());
+        Assert.Equal(39, Packages().Count());
     }
 
     [Theory]

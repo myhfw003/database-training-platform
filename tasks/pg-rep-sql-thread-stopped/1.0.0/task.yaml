@@ -1,0 +1,127 @@
+schemaVersion: 1
+id: pg-rep-sql-thread-stopped
+version: 1.0.0
+title: 复制 SQL 线程停止
+summary: 主从复制中断，从库不再应用主库变更。请在从库上排查并恢复 SQL 线程。
+tags:
+- PostgreSQL
+- 复制
+- 主从
+difficulty: 3
+estimatedMinutes: 35
+db:
+  engine: postgresql
+  image: postgres:18
+topology: pg-replication
+limits:
+  timeoutSeconds: 3600
+topologySetup:
+- role: primary
+  script: builtin:pg-setup-replication
+  timeoutSeconds: 180
+- role: standby
+  script: builtin:pg-reset-standby
+  timeoutSeconds: 300
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: REP-SQL-THREAD-STOPPED
+  at: prep
+  role: standby
+checkpoints:
+- id: replication-healthy
+  title: 复制延迟在阈值内且 IO/SQL 线程运行
+  weight: 2
+  validator:
+    type: replicationLag
+    role: standby
+    maxLagSeconds: 15
+    mustHaveIoRunning: true
+  guide:
+    goal: 复制延迟在阈值内且复制线程运行
+    how: 在从库执行 pg_wal_replay_resume() 恢复 WAL 回放
+    points:
+    - 从库处于 recovery 状态
+    - pg_wal_replay_pause() 停止回放，resume 恢复
+    - 主库 pg_stat_replication 查看 replay_lag
+  hints:
+    direction: 从库不再应用主库变更，检查回放是不是被暂停了（pg_wal_replay_pause）
+    method: SELECT pg_wal_replay_resume();
+    answer: 在从库执行 SELECT pg_wal_replay_resume();，主库 SELECT application_name, state, replay_lag FROM pg_stat_replication; 应恢复 streaming 且延迟很小。
+- id: replica-consistent
+  title: 从库订单数据与主库一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 从库订单数据与主库一致
+    how: 恢复回放后等待追上，对比主从 COUNT 与 SUM
+    points:
+    - 在主库与从库分别统计
+    - 确认延迟归零后再对比
+  hints:
+    direction: 回放恢复后等复制追平，再对比主从的订单总数
+    method: SELECT COUNT(*), SUM(amount) FROM orders;  -- 主库与从库分别执行
+    answer: 主从分别执行 SELECT COUNT(*), SUM(amount) FROM orders; 结果应一致。
+- id: replica-sum
+  title: 从库订单金额合计一致
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: standby
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 从库订单金额合计一致
+    how: 对比主从 SUM(amount)
+    points:
+    - 使用同一查询
+    - 结合行数一起确认
+  hints:
+    direction: 再核对一次金额合计是否一致
+    method: SELECT SUM(amount) FROM orders;
+    answer: 主库与从库分别执行 SELECT SUM(amount) FROM orders; 数值一致。
+guide:
+  enabled: true
+  background: PostgreSQL 从库的 WAL 回放被暂停，主库变更没有应用到从库，需要在从库恢复回放。
+  prerequisites:
+  - pg_stat_wal_receiver 与 pg_last_wal_replay_lsn
+  - pg_wal_replay_pause() / pg_wal_replay_resume()
+  - 主从一致性校验
+  goals:
+  - 能判断从库回放已被暂停
+  - 能恢复 WAL 回放
+  - 能确认主从数据一致
+  review:
+    summary: 从库被执行了 pg_wal_replay_pause()。在从库执行 SELECT pg_wal_replay_resume(); 恢复回放，再用主库 pg_stat_replication 观察 replay_lag 归零，最后对比主从 orders。
+    reference: '-- 从库
+
+      SELECT pg_is_in_recovery(), pg_last_wal_replay_lsn();
+
+      SELECT pg_wal_replay_resume();
+
+      -- 主库
+
+      SELECT application_name, state, replay_lag FROM pg_stat_replication;
+
+      -- 主从对比
+
+      SELECT COUNT(*), SUM(amount) FROM orders;'
+    pitfalls:
+    - 暂停回放后主库仍在写入，从库会越来越落后
+    - 恢复回放不需要重启数据库
+    - 确认 replay_lag 归零后再核对数据

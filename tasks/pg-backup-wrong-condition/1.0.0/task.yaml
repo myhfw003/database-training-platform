@@ -1,0 +1,119 @@
+schemaVersion: 1
+id: pg-backup-wrong-condition
+version: 1.0.0
+title: 条件写错的 DELETE 局部恢复
+summary: 本意只删 pending 订单，实际把 paid 订单也删了，请从备份恢复已支付订单。（故障前逻辑备份在 /workspace/backup/database.sql）
+tags:
+- PostgreSQL
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+limits:
+  timeoutSeconds: 3600
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+injections:
+- faultId: BIZ-DELETE-WRONG-CONDITION
+  at: prep
+  role: primary
+  file: files/injections/delete-paid.sql
+  params:
+    miscondition: 误把 pending 写成 paid
+checkpoints:
+- id: row-count
+  title: 订单行数恢复完整
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 恢复完整订单行数
+    how: 从备份补齐被删除的订单（整表还原或只插入缺失行）
+    points:
+    - 备份在 /workspace/backup/database.sql
+    - 整表还原：DROP TABLE 后 psql -f
+    - 行级补齐：只插入缺失主键并 ON CONFLICT DO NOTHING
+  hints:
+    direction: 行数少了说明有订单被删，用备份把缺失数据补回来
+    method: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql'
+    answer: 同上；或导入到 backup_orders 后 INSERT INTO orders SELECT * FROM backup_orders WHERE status='paid' ON CONFLICT (id) DO NOTHING;
+- id: paid-restored
+  title: 已支付订单重新存在
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders WHERE status = 'paid'
+    expect:
+      operator: gte
+      value: 1
+  guide:
+    goal: 已支付订单重新存在
+    how: 还原后确认 paid 订单数量和金额与备份一致
+    points:
+    - 统计 status='paid' 的行数与金额
+    - 与备份对比
+  hints:
+    direction: 补完后确认已支付订单的数量和内容与备份一致
+    method: SELECT COUNT(*), SUM(amount) FROM orders WHERE status = 'paid';
+    answer: SELECT COUNT(*), SUM(amount) FROM orders WHERE status = 'paid'; 与备份统计一致。
+- id: amount-sum
+  title: 订单金额合计一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 校验金额合计一致
+    how: 恢复后核对总行数与金额合计
+    points:
+    - 与故障前基准对比
+  hints:
+    direction: 核对总行数和金额合计是否回到故障前
+    method: SELECT COUNT(*), SUM(amount) FROM orders;
+    answer: SELECT COUNT(*), SUM(amount) FROM orders; 与备份一致，且无重复主键。
+guide:
+  enabled: true
+  background: 一次条件写错的 DELETE 删掉了已支付（paid）订单，需要用备份把缺失的订单补回来，不能破坏现有数据。
+  prerequisites:
+  - pg_dump 备份与 psql 还原
+  - 整表还原与行级补齐的区别
+  - INSERT ... ON CONFLICT DO NOTHING
+  goals:
+  - 能找出被误删的 paid 订单
+  - 能用备份恢复缺失的 paid 订单
+  - 能保证现有数据不被重复或覆盖
+  review:
+    summary: 本次故障只发生了误删，最稳妥的做法是用 psql 从 /workspace/backup/database.sql 整表还原（先 DROP 表再 psql -f）；也可以把备份加载到临时表后只 INSERT 缺失的 paid 行（ON CONFLICT DO NOTHING）。完成后核对行数、paid 数量与金额合计。
+    reference: 'psql -h 127.0.0.1 -U postgres -d training -c "DROP TABLE IF EXISTS orders;"
+
+      psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+
+      SELECT COUNT(*), SUM(amount) FROM orders WHERE status = ''paid'';'
+    pitfalls:
+    - 补数时用 ON CONFLICT DO NOTHING 避免主键冲突
+    - 不要对正在使用的表做半截覆盖
+    - 恢复后核对 paid 订单数与金额

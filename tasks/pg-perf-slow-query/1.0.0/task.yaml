@@ -1,0 +1,111 @@
+schemaVersion: 1
+id: pg-perf-slow-query
+version: 1.0.0
+title: 慢查询定位与优化
+summary: orders 表上有大量数据且存在后台慢查询。请为高频查询条件补充合适索引，消除全表扫描。
+tags:
+- PostgreSQL
+- 慢查询
+- 执行计划
+difficulty: 3
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+injections:
+- faultId: OPS-SLOW-QUERY
+  at: prep
+  role: primary
+  params:
+    holdSeconds: 20
+checkpoints:
+- id: index-exists
+  title: orders 表上已建立非主键索引
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid WHERE t.relname = 'orders' AND NOT i.indisprimary
+    expect:
+      operator: gte
+      value: 1
+  guide:
+    goal: 在 orders 上建立非主键索引
+    how: CREATE INDEX 为过滤列建索引
+    points:
+    - 索引名可自定义
+    - 确认不是主键索引
+  hints:
+    direction: 慢查询缺少索引，先给过滤列建一个普通索引
+    method: CREATE INDEX idx_orders_status ON orders(status);
+    answer: CREATE INDEX idx_orders_status ON orders(status);
+- id: status-index
+  title: 索引覆盖 status 列
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(i.indkey) WHERE t.relname = 'orders' AND NOT i.indisprimary AND a.attname = 'status'
+    expect:
+      operator: gte
+      value: 1
+  guide:
+    goal: 索引覆盖 status 列
+    how: 确认索引列包含 status
+    points:
+    - 用 SHOW INDEX 查看索引列
+    - 可用联合索引 (status, created_at)
+  hints:
+    direction: 查一下建好的索引包含的列是不是 status
+    method: SELECT indexdef FROM pg_indexes WHERE tablename = 'orders';
+    answer: SELECT indexdef FROM pg_indexes WHERE tablename = 'orders'; 应看到 status 列出现在非 PRIMARY 索引中。
+- id: data-intact
+  title: 数据未被误删
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 数据未被误删
+    how: 核对 orders 行数
+    points:
+    - 建索引不改数据
+    - 确认没有误操作 DELETE
+  hints:
+    direction: 优化查询时不要把数据删掉，核对行数
+    method: SELECT COUNT(*) FROM orders;
+    answer: SELECT COUNT(*) FROM orders; 与优化前一致。
+guide:
+  enabled: true
+  background: orders 上的状态过滤查询很慢，需要为 status 列建立索引并确认走索引。
+  prerequisites:
+  - 单列索引
+  - EXPLAIN 与 type/key 列
+  - 索引对查询的影响
+  goals:
+  - 能定位需要索引的过滤列
+  - 能在 orders 上建立覆盖 status 的索引
+  - 能确认数据未被误删
+  review:
+    summary: 为 orders.status 建立索引（可单列或与 created_at 组成联合索引），执行 EXPLAIN 确认 key 命中该索引且 type 不是 ALL。
+    reference: 'CREATE INDEX idx_orders_status ON orders(status);
+
+      EXPLAIN SELECT id, amount FROM orders WHERE status = ''paid'';'
+    pitfalls:
+    - 索引的列应是 WHERE 中用到的列
+    - 建索引后检查 EXPLAIN 的 key 列
+    - 不要删除表里的数据

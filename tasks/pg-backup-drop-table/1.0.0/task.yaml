@@ -1,0 +1,111 @@
+schemaVersion: 1
+id: pg-backup-drop-table
+version: 1.0.0
+title: 误删表后的恢复
+summary: orders 表被 DROP，请从备份恢复表结构与全部数据。（故障前逻辑备份在 /workspace/backup/database.sql）
+tags:
+- PostgreSQL
+difficulty: 2
+estimatedMinutes: 30
+db:
+  engine: postgresql
+  image: postgres:18
+topology: single
+limits:
+  timeoutSeconds: 3600
+init:
+- role: primary
+  files:
+  - files/init/01-schema.sql
+  timeoutSeconds: 60
+seedData:
+- role: primary
+  file: files/seed/orders.yaml
+  timeoutSeconds: 120
+preFaultBackup:
+  role: primary
+  file: /workspace/backup/database.sql
+injections:
+- faultId: BIZ-DROP-TABLE
+  at: prep
+  role: primary
+  file: files/injections/drop-table.sql
+checkpoints:
+- id: table-intact
+  title: 订单表已重新创建
+  weight: 1
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'orders'
+    expect:
+      operator: equals
+      value: 1
+  guide:
+    goal: 重新创建订单表
+    how: 用 psql 执行备份文件，其中的 CREATE TABLE 会重建 orders
+    points:
+    - 备份含 CREATE TABLE 与 COPY
+    - 直接 psql -f 即可重建
+  hints:
+    direction: 表被删了，备份文件里有建表语句，导入备份就会重新建出来
+    method: psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+    answer: psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+- id: row-count
+  title: 订单行数恢复到故障前
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT COUNT(*) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.rowCount}
+  guide:
+    goal: 恢复订单行数
+    how: 用 psql -f 导入备份数据
+    points:
+    - 建表和数据一步完成
+  hints:
+    direction: 建表和数据可以一步完成：用 psql 执行备份文件
+    method: psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+    answer: psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql，然后 SELECT COUNT(*) FROM orders;
+- id: amount-sum
+  title: 订单金额合计一致
+  weight: 2
+  validator:
+    type: sqlAssert
+    role: primary
+    query: SELECT SUM(amount) FROM orders
+    expect:
+      operator: equals
+      value: ${truth:orders.agg.amount.sum}
+  guide:
+    goal: 校验金额合计一致
+    how: 对比恢复后的 COUNT 与 SUM
+    points:
+    - 与备份基准一致
+  hints:
+    direction: 恢复后核对行数与金额，确认没有漏数据
+    method: SELECT COUNT(*), SUM(amount) FROM orders;
+    answer: SELECT COUNT(*), SUM(amount) FROM orders; 与备份一致即通过。
+guide:
+  enabled: true
+  background: orders 表被 DROP 了，需要从故障前的 pg_dump 备份重建表结构与全部数据。
+  prerequisites:
+  - pg_dump 逻辑备份包含 CREATE TABLE 与 COPY
+  - psql -f 执行 SQL 文件
+  - 行数与金额校验
+  goals:
+  - 能从备份重建 orders 表
+  - 能恢复全部订单数据
+  - 能校验行数与金额合计一致
+  review:
+    summary: 表被 DROP 后用 pg_dump 备份 /workspace/backup/database.sql 直接还原即可：备份包含 CREATE TABLE 与 COPY 数据，psql -f 一步重建表并灌入数据，最后用 COUNT/SUM 校验。
+    reference: 'psql -h 127.0.0.1 -U postgres -d training -f /workspace/backup/database.sql
+
+      SELECT COUNT(*), SUM(amount) FROM orders;'
+    pitfalls:
+    - 表不存在时不需要先 DROP，直接 psql -f 即可
+    - 备份包含建表语句，无需手写 DDL
+    - 恢复后核对行数与金额
