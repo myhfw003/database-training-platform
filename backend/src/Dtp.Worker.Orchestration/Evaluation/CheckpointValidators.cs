@@ -670,20 +670,34 @@ public static class CheckpointValidators
             return new ValidatorOutcome(met, $"IO={io} SQL={sql} Lag={lagText}", JsonSerializer.Serialize(new { io, sql, lagSeconds = lag }));
         }
 
-        // PostgreSQL：检查 wal receiver 与 replay 延迟
+        // PostgreSQL：检查 wal receiver、回放暂停状态与回放延迟
+        // 注意：now() - pg_last_xact_replay_timestamp() 在主库空闲时也会持续增大（不是真正的延迟），
+        // 因此只有收到但尚未回放的 WAL 字节数 > 0 时才用该时间差衡量延迟；已追平（diff<=0）视为延迟 0。
         var receiver = await ctx.Db.QueryReadOnlyAsync(session,
-            "SELECT status, COALESCE(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), -1)::bigint FROM pg_stat_wal_receiver",
+            "SELECT status, COALESCE(pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn()), -1)::bigint, COALESCE(pg_get_wal_replay_pause_state(), 'unknown') FROM pg_stat_wal_receiver",
             TimeSpan.FromSeconds(10), ct);
-        var lagBytesQuery = await ctx.Db.QueryReadOnlyAsync(session,
-            "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp()))::bigint, -1)",
-            TimeSpan.FromSeconds(10), ct);
-        var replayLagSeconds = lagBytesQuery.Rows.FirstOrDefault()?.FirstOrDefault() is { } lagVal && long.TryParse(lagVal.ToString(), out var lv) ? lv : -1;
-        if (receiver.Rows.Count == 0) return ValidatorOutcome.Fail("未查询到 wal receiver（从库未配置流复制？）");
+        if (receiver.Rows.Count == 0) return ValidatorOutcome.Fail("未查询到 wal receiver（从库未配置流复制或已脱离复制）");
         var receiverStatus = receiver.Rows[0][0]?.ToString();
+        var lsnDiff = long.TryParse(receiver.Rows[0][1]?.ToString(), out var d) ? d : -1;
+        var pauseState = receiver.Rows[0][2]?.ToString() ?? "unknown";
+        var replayPaused = pauseState.Equals("paused", StringComparison.OrdinalIgnoreCase)
+                           || pauseState.Equals("pause requested", StringComparison.OrdinalIgnoreCase);
+        long replayLagSeconds;
+        if (lsnDiff <= 0)
+        {
+            replayLagSeconds = 0;
+        }
+        else
+        {
+            var lagBytesQuery = await ctx.Db.QueryReadOnlyAsync(session,
+                "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp()))::bigint, -1)",
+                TimeSpan.FromSeconds(10), ct);
+            replayLagSeconds = lagBytesQuery.Rows.FirstOrDefault()?.FirstOrDefault() is { } lagVal && long.TryParse(lagVal.ToString(), out var lv) ? lv : -1;
+        }
         var running = string.Equals(receiverStatus, "streaming", StringComparison.OrdinalIgnoreCase);
-        var metPg = (!mustIo || running) && replayLagSeconds >= 0 && replayLagSeconds <= maxLag;
-        return new ValidatorOutcome(metPg, $"receiver={receiverStatus} replayLagSeconds={replayLagSeconds}",
-            JsonSerializer.Serialize(new { receiverStatus, replayLagSeconds }));
+        var metPg = (!mustIo || running) && !replayPaused && replayLagSeconds >= 0 && replayLagSeconds <= maxLag;
+        return new ValidatorOutcome(metPg, $"receiver={receiverStatus} paused={replayPaused} pendingBytes={lsnDiff} replayLagSeconds={replayLagSeconds}",
+            JsonSerializer.Serialize(new { receiverStatus, replayPaused, pendingBytes = lsnDiff, replayLagSeconds }));
     }
 
     // ---------- customCheck ----------

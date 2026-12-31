@@ -53,7 +53,7 @@ public sealed class PlatformSettingsStore
     public sealed class PlatformSettingsFile
     {
         public bool AllowCustomCheck { get; set; }
-        public int WorkerConcurrency { get; set; } = 5;
+        public int WorkerConcurrency { get; set; } = 12;
         public int RetentionMinutes { get; set; } = 180;
         /// <summary>公测默认开启：作者上传的实验包版本须经管理员审核后才能发布。</summary>
         public bool PackageReviewRequired { get; set; } = true;

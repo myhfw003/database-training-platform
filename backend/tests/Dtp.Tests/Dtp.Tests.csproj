@@ -13,6 +13,7 @@
     <ProjectReference Include="..\..\src\Dtp.Api\Dtp.Api.csproj" />
     <ProjectReference Include="..\..\src\Dtp.Worker.Executor\Dtp.Worker.Executor.csproj" />
     <ProjectReference Include="..\..\src\Dtp.Worker.Orchestration\Dtp.Worker.Orchestration.csproj" />
+    <ProjectReference Include="..\..\src\Dtp.Worker.Sql\Dtp.Worker.Sql.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

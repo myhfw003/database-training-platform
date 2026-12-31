@@ -107,6 +107,10 @@ public static class TopologyScripts
         mkdir -p "$data"
         chown postgres:postgres "$data"
         chmod 700 "$data"
+        # 重建场景：从库可能已有 postgres 在运行（甚至已提升为独立实例），先停掉再清空数据目录，否则端口占用/残留进程导致失败
+        su postgres -c "pg_ctl -D $data stop -m fast -w -t 20" >/dev/null 2>&1 || true
+        su postgres -c "pkill -u postgres -x postgres" >/dev/null 2>&1 || true
+        sleep 1
         su postgres -c "rm -rf $data/* /tmp/postgres-standby.log"
         su postgres -c "PGPASSWORD='$pw' pg_basebackup -h $primary_ip -p $primary_port -U postgres -D $data -Fp -Xs -R -P -w"
         if ! su postgres -c "pg_ctl -D $data -l /tmp/postgres-standby.log -w -t 60 -o \"-c listen_addresses='*'\" start"; then

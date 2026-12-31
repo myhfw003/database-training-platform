@@ -257,9 +257,148 @@ public static class SqlGateway
         };
         await using var conn = new NpgsqlConnection(csb.ConnectionString);
         await conn.OpenAsync(ct);
-        await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = QueryTimeoutSeconds };
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await ReadReaderAsync(reader, ct);
+        // PostgreSQL 多语句批次会隐式包在一个事务块里，导致 ALTER SYSTEM 等语句报 “cannot run inside a transaction block”；
+        // 按顶层分号拆成独立语句逐条执行（与 psql 一致，每条自动提交），返回最后一个带结果列的语句结果。
+        var statements = SplitSqlStatements(sql);
+        if (statements.Count == 0)
+        {
+            return new SqlExecutionResult { Ok = true };
+        }
+        SqlExecutionResult? lastWithColumns = null;
+        SqlExecutionResult? last = null;
+        var totalAffected = 0;
+        var anyAffected = false;
+        foreach (var stmt in statements)
+        {
+            await using var cmd = new NpgsqlCommand(stmt, conn) { CommandTimeout = QueryTimeoutSeconds };
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var r = await ReadReaderAsync(reader, ct);
+            last = r;
+            if (r.Columns.Count > 0) lastWithColumns = r;
+            if (r.RowsAffected is { } affected)
+            {
+                totalAffected += affected;
+                anyAffected = true;
+            }
+        }
+        var chosen = last ?? new SqlExecutionResult { Ok = true };
+        var shown = chosen.Columns.Count > 0 ? chosen : (lastWithColumns ?? chosen);
+        return new SqlExecutionResult
+        {
+            Ok = true,
+            Columns = shown.Columns,
+            Rows = shown.Rows,
+            Truncated = shown.Truncated,
+            RowsAffected = shown.Columns.Count > 0 ? shown.RowsAffected : (anyAffected ? totalAffected : null),
+        };
+    }
+
+    /// <summary>
+    /// 按顶层分号切分 PostgreSQL SQL 脚本：忽略单引号字符串（含 E'' 转义）、双引号标识符、行注释、块注释（支持嵌套）与美元引号块。
+    /// </summary>
+    public static List<string> SplitSqlStatements(string sql)
+    {
+        var result = new List<string>();
+        var sb = new System.Text.StringBuilder();
+        var i = 0;
+        var n = sql.Length;
+        while (i < n)
+        {
+            var c = sql[i];
+            if (c == '-' && i + 1 < n && sql[i + 1] == '-')
+            {
+                while (i < n && sql[i] != '\n') i++;
+                sb.Append('\n');
+                continue;
+            }
+            if (c == '/' && i + 1 < n && sql[i + 1] == '*')
+            {
+                var depth = 1;
+                i += 2;
+                while (i < n && depth > 0)
+                {
+                    if (sql[i] == '/' && i + 1 < n && sql[i + 1] == '*') { depth++; i += 2; }
+                    else if (sql[i] == '*' && i + 1 < n && sql[i + 1] == '/') { depth--; i += 2; }
+                    else i++;
+                }
+                sb.Append(' ');
+                continue;
+            }
+            if (c == '\'')
+            {
+                var escape = sb.Length > 0 && (sb[^1] == 'E' || sb[^1] == 'e')
+                             && (sb.Length == 1 || !(char.IsLetterOrDigit(sb[^2]) || sb[^2] == '_'));
+                sb.Append(c);
+                i++;
+                while (i < n)
+                {
+                    if (escape && sql[i] == '\\' && i + 1 < n)
+                    {
+                        sb.Append(sql[i]).Append(sql[i + 1]);
+                        i += 2;
+                        continue;
+                    }
+                    sb.Append(sql[i]);
+                    if (sql[i] == '\'')
+                    {
+                        if (i + 1 < n && sql[i + 1] == '\'') { sb.Append(sql[i + 1]); i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '"')
+            {
+                sb.Append(c);
+                i++;
+                while (i < n)
+                {
+                    sb.Append(sql[i]);
+                    if (sql[i] == '"')
+                    {
+                        if (i + 1 < n && sql[i + 1] == '"') { sb.Append(sql[i + 1]); i += 2; continue; }
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                continue;
+            }
+            if (c == '$')
+            {
+                var j = i + 1;
+                while (j < n && (char.IsLetterOrDigit(sql[j]) || sql[j] == '_')) j++;
+                if (j < n && sql[j] == '$')
+                {
+                    var tag = sql.Substring(i, j - i + 1);
+                    var close = sql.IndexOf(tag, j + 1, StringComparison.Ordinal);
+                    if (close >= 0)
+                    {
+                        sb.Append(sql, i, close + tag.Length - i);
+                        i = close + tag.Length;
+                        continue;
+                    }
+                }
+                sb.Append(c);
+                i++;
+                continue;
+            }
+            if (c == ';')
+            {
+                var stmt = sb.ToString().Trim();
+                if (stmt.Length > 0) result.Add(stmt);
+                sb.Clear();
+                i++;
+                continue;
+            }
+            sb.Append(c);
+            i++;
+        }
+        var tail = sb.ToString().Trim();
+        if (tail.Length > 0) result.Add(tail);
+        return result;
     }
 
     private static async Task<SqlExecutionResult> ReadReaderAsync(System.Data.Common.DbDataReader reader, CancellationToken ct)

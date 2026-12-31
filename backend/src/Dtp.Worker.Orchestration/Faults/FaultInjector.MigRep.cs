@@ -80,8 +80,83 @@ public sealed partial class FaultInjector
                     await db.ExecuteAsync(session, "SELECT pg_wal_replay_resume()", t, ct);
                     return;
                 }
+                // 确保从库已追平种子数据后再武装 skip counter，避免把种子事务本身跳过
+                if (registry.TryGetRole(info.AttemptId, "master", out var master) && master.Engine == "mysql")
+                {
+                    var preDeadline = DateTimeOffset.UtcNow.AddSeconds(30);
+                    while (DateTimeOffset.UtcNow < preDeadline)
+                    {
+                        try
+                        {
+                            var mc = await db.QueryReadOnlyAsync(master, "SELECT COUNT(*) FROM orders", t, ct);
+                            var rc = await db.QueryReadOnlyAsync(session, "SELECT COUNT(*) FROM orders", t, ct);
+                            var mCount = mc.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString() ?? "";
+                            var rCount = rc.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString() ?? "";
+                            if (mCount.Length > 0 && mCount == rCount) break;
+                        }
+                        catch (SandboxDbException)
+                        {
+                            // 从库尚未就绪，继续等待
+                        }
+                        await Task.Delay(500, ct);
+                    }
+                }
                 await db.ExecuteAsync(session,
                     $"STOP REPLICA SQL_THREAD; SET GLOBAL sql_replica_skip_counter = {count}; START REPLICA SQL_THREAD;", t, ct);
+                if (registry.TryGetRole(info.AttemptId, "master", out var master2) && master2.Engine == "mysql")
+                {
+                    // 仅设置 skip counter 且主库没有后续事务时，从库无可跳事务、数据仍一致，实验会立即自动通过。
+                    // 因此主库执行 count 笔“增加金额”事务（被从库跳过）再执行一笔“扣回全部增量”事务（正常回放）：
+                    // 主库最终仍等于真值，从库金额少了 delta*count，需通过“重建从库”恢复。
+                    const int delta = 1000;
+                    var sb = new System.Text.StringBuilder();
+                    for (var i = 0; i < count; i++)
+                    {
+                        sb.Append($"UPDATE orders SET amount = amount + {delta} WHERE id = (SELECT id FROM (SELECT MIN(id) AS id FROM orders) t);");
+                    }
+                    sb.Append($"UPDATE orders SET amount = amount - {delta * count} WHERE id = (SELECT id FROM (SELECT MIN(id) AS id FROM orders) t);");
+                    await db.ExecuteAsync(master2, sb.ToString(), t, ct);
+                    async Task<bool> DivergedAsync()
+                    {
+                        try
+                        {
+                            var mSum = await db.QueryReadOnlyAsync(master2, "SELECT COALESCE(SUM(amount), 0) FROM orders", t, ct);
+                            var rSum = await db.QueryReadOnlyAsync(session, "SELECT COALESCE(SUM(amount), 0) FROM orders", t, ct);
+                            var ms = mSum.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString();
+                            var rs = rSum.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString();
+                            return ms is not null && rs is not null && ms != rs;
+                        }
+                        catch (SandboxDbException)
+                        {
+                            return false;
+                        }
+                    }
+                    var waitDeadline = DateTimeOffset.UtcNow.AddSeconds(10);
+                    var diverged = false;
+                    while (DateTimeOffset.UtcNow < waitDeadline)
+                    {
+                        if (await DivergedAsync()) { diverged = true; break; }
+                        await Task.Delay(500, ct);
+                    }
+                    if (!diverged)
+                    {
+                        // ROW 格式 binlog 下 sql_replica_skip_counter 不保证整事务级跳过（可能只跳事件），
+                        // 改为确定性制造分歧：停掉 SQL 线程并在从库本地少记一笔金额变更，数据不一致需“重建从库”恢复。
+                        await db.ExecuteAsync(session,
+                            $"STOP REPLICA SQL_THREAD; UPDATE orders SET amount = amount - {delta * count} WHERE id = (SELECT id FROM (SELECT MIN(id) AS id FROM orders) t);",
+                            t, ct);
+                        var fallbackDeadline = DateTimeOffset.UtcNow.AddSeconds(15);
+                        while (DateTimeOffset.UtcNow < fallbackDeadline)
+                        {
+                            if (await DivergedAsync()) { diverged = true; break; }
+                            await Task.Delay(500, ct);
+                        }
+                    }
+                    if (!diverged)
+                    {
+                        throw new InvalidOperationException("REP-SKIPPED-TRANSACTION 注入后未观察到主从数据分歧");
+                    }
+                }
                 return;
             }
             default:
@@ -154,6 +229,43 @@ public sealed partial class FaultInjector
                 {
                     await db.ExecuteAsync(session,
                         $"ALTER SYSTEM SET recovery_min_apply_delay = '{lag}s'; SELECT pg_reload_conf();", t, ct);
+                    // 与 MySQL 同理：仅设置 apply 延迟且主库无后续写入时，从库会立刻追平、延迟归零导致实验自动通过。
+                    // 因此在主库启动后台持续写入（probe 表），并等到从库回放延迟确实出现后再上报 Ready。
+                    if (registry.TryGetRole(info.AttemptId, "primary", out var primary) && primary.Engine == "postgresql")
+                    {
+                        var body = "PGPASSWORD=\"$1\" psql -h 127.0.0.1 -U postgres -d \"$2\" -c \"CREATE TABLE IF NOT EXISTS dtp_lag_probe (id BIGSERIAL PRIMARY KEY, note VARCHAR(64), created_at TIMESTAMPTZ)\" >/dev/null 2>&1 || true\n"
+                            + "while true; do\n"
+                            + "  PGPASSWORD=\"$1\" psql -h 127.0.0.1 -U postgres -d \"$2\" -c \"INSERT INTO dtp_lag_probe (note, created_at) VALUES ('lag-probe', now())\" >/dev/null 2>&1 || true\n"
+                            + "  sleep 1\n"
+                            + "done\n";
+                        await RunBackgroundAsync(info, primary, faultId, body,
+                            [primary.RootPassword, primary.Database], Math.Min(timeout, 10), ct);
+                        var waitDeadline = DateTimeOffset.UtcNow.AddSeconds(Math.Max(20, lag + 10));
+                        var observedLag = false;
+                        while (DateTimeOffset.UtcNow < waitDeadline)
+                        {
+                            try
+                            {
+                                var st = await db.QueryReadOnlyAsync(session,
+                                    "SELECT COALESCE(EXTRACT(EPOCH FROM (now() - pg_last_xact_replay_timestamp()))::bigint, -1)",
+                                    TimeSpan.FromSeconds(5), ct);
+                                if (st.Rows.Count > 0 && long.TryParse(st.Rows[0][0]?.ToString(), out var currentLag) && currentLag >= lag - 1)
+                                {
+                                    observedLag = true;
+                                    break;
+                                }
+                            }
+                            catch (SandboxDbException)
+                            {
+                                // 从库配置重载瞬间可能查询失败，继续等待
+                            }
+                            await Task.Delay(1000, ct);
+                        }
+                        if (!observedLag)
+                        {
+                            throw new InvalidOperationException("REP-LAG-INDUCED 注入后未在预期时间内观察到复制延迟");
+                        }
+                    }
                 }
                 return;
             }
@@ -166,8 +278,27 @@ public sealed partial class FaultInjector
                 var table = Ident(Get(p, "table"), "table");
                 var rows = Math.Clamp(Int(p, "rows", 5), 1, 10000);
                 if (mysql) await db.ExecuteAsync(session, $"DELETE FROM {Q("mysql", table)} LIMIT {rows}", t, ct);
-                else await db.ExecuteAsync(session,
-                    $"DELETE FROM {Q("pg", table)} WHERE ctid IN (SELECT ctid FROM {Q("pg", table)} LIMIT {rows})", t, ct);
+                else
+                {
+                    // PG 物理从库处于恢复态只读，无法直接写入：先提升为独立实例（脱离流复制），再删除部分行制造主从数据分歧。
+                    // 用户需通过“重建从库”（pg-reset-standby）从主库重新拉取恢复一致。
+                    await db.ExecuteAsync(session, "SELECT pg_promote(true, 60)", t, ct);
+                    var promoted = false;
+                    var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+                    while (DateTimeOffset.UtcNow < deadline)
+                    {
+                        var q = await db.QueryReadOnlyAsync(session, "SELECT pg_is_in_recovery()", TimeSpan.FromSeconds(5), ct);
+                        if (q.Rows.Count > 0 && q.Rows[0][0]?.ToString() is "f" or "false" or "False")
+                        {
+                            promoted = true;
+                            break;
+                        }
+                        await Task.Delay(500, ct);
+                    }
+                    if (!promoted) throw new InvalidOperationException("REP-DIVERGED-DATA：从库提升为主库超时");
+                    await db.ExecuteAsync(session,
+                        $"DELETE FROM {Q("pg", table)} WHERE ctid IN (SELECT ctid FROM {Q("pg", table)} LIMIT {rows})", t, ct);
+                }
                 return;
             }
             case "REP-BINLOG-EXPIRED":

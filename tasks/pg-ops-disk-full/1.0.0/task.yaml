@@ -85,7 +85,7 @@ guide:
   - 能清理该文件释放空间
   - 能确认 orders 表重新可写
   review:
-    summary: 在拓扑视图开终端执行 du -sh /var/lib/mysql-data/* 找到异常大文件（如 .dtp-diskfill.bin），rm -f 删除后 df -h 确认空间恢复，再向 orders 写入验证。
+    summary: 在拓扑视图开终端执行 du -sh /var/lib/postgresql/data-layer/* 找到异常大文件（如 .dtp-diskfill.bin），rm -f 删除后 df -h 确认空间恢复，再向 orders 写入验证。
     reference: 'du -sh /var/lib/postgresql/data-layer/*
 
       rm -f /var/lib/postgresql/data-layer/.dtp-diskfill.bin

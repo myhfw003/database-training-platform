@@ -162,7 +162,7 @@ export function AdminSettingsPage() {
   const { message, modal } = App.useApp();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [allowCustomCheck, setAllowCustomCheck] = useState(false);
-  const [workerConcurrency, setWorkerConcurrency] = useState(5);
+  const [workerConcurrency, setWorkerConcurrency] = useState(12);
   const [retentionMinutes, setRetentionMinutes] = useState(180);
   const [packageReviewRequired, setPackageReviewRequired] = useState(true);
   const [studyGuideEnabled, setStudyGuideEnabled] = useState(true);
@@ -243,7 +243,7 @@ export function AdminSettingsPage() {
                 <Switch checked={allowCustomCheck} onChange={setAllowCustomCheck} />
               </Form.Item>
               <Form.Item label="Worker 并发上限（每 Worker 同时 Provisioning）">
-                <InputNumber min={1} max={20} value={workerConcurrency} onChange={(v) => setWorkerConcurrency(v ?? 5)} />
+                <InputNumber min={1} max={20} value={workerConcurrency} onChange={(v) => setWorkerConcurrency(v ?? 12)} />
               </Form.Item>
               <Form.Item label="终态保留期（分钟）">
                 <InputNumber min={5} max={1440} value={retentionMinutes} onChange={(v) => setRetentionMinutes(v ?? 180)} />

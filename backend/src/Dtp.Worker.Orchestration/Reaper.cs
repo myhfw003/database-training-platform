@@ -247,8 +247,18 @@ public sealed class Reaper(
     {
         var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
         var containers = await docker.ListManagedContainersAsync(ct);
+        var networks = await docker.Client.Networks.ListNetworksAsync(new NetworksListParameters
+        {
+            Filters = new Dictionary<string, IDictionary<string, bool>>
+            {
+                ["label"] = new Dictionary<string, bool> { ["dtp.managed=true"] = true },
+            },
+        }, ct);
+        // 同时按容器与网络收集尝试号再查库：网络可能先于容器创建（provision 进行中），
+        // 若只看已有容器会把新尝试的网络当成孤儿删掉，导致容器启动报 “network not found”。
         var attemptIds = containers
             .Select(c => ParseAttemptId(c.Labels))
+            .Concat(networks.Select(n => ParseAttemptId(n.Labels)))
             .Where(id => id > 0)
             .Distinct()
             .ToList();
@@ -270,13 +280,6 @@ public sealed class Reaper(
             }
         }
 
-        var networks = await docker.Client.Networks.ListNetworksAsync(new NetworksListParameters
-        {
-            Filters = new Dictionary<string, IDictionary<string, bool>>
-            {
-                ["label"] = new Dictionary<string, bool> { ["dtp.managed=true"] = true },
-            },
-        }, ct);
         foreach (var network in networks)
         {
             var attemptId = ParseAttemptId(network.Labels);

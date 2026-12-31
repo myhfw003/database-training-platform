@@ -39,7 +39,7 @@ public sealed class JobPoller(
             inflight.RemoveAll(t => t.IsCompleted);
             var started = false;
 
-            if (Volatile.Read(ref _provisionInFlight) < _sandbox.ProvisionConcurrency)
+            if (Volatile.Read(ref _provisionInFlight) < runtimeSettings.ProvisionConcurrency)
             {
                 var lease = await TryClaimAsync(provisionOnly: true, stoppingToken);
                 if (lease is not null)
